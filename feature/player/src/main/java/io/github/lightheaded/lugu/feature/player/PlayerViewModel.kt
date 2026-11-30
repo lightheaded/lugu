@@ -11,6 +11,7 @@ import io.github.lightheaded.lugu.core.sync.BookmarkRepository
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
 import io.github.lightheaded.lugu.playback.NowPlaying
 import io.github.lightheaded.lugu.playback.PlaybackConnection
+import io.github.lightheaded.lugu.playback.ScanJump
 import io.github.lightheaded.lugu.playback.ScanSpeed
 import io.github.lightheaded.lugu.playback.StartingItem
 import javax.inject.Inject
@@ -180,6 +181,9 @@ class PlayerViewModel @Inject constructor(
     fun startScan(forward: Boolean) = connection.startScan(forward)
 
     fun setScanSpeed(speed: ScanSpeed) = connection.setScanSpeed(speed)
+
+    /** Every jump of a running scan. See [PlaybackConnection.scanJumps]. */
+    val scanJumps: Flow<ScanJump> = connection.scanJumps
 
     fun stopScan() = connection.stopScan()
 

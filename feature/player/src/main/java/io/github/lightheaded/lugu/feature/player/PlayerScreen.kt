@@ -90,6 +90,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.lightheaded.lugu.core.model.Bookmark
@@ -103,6 +104,7 @@ import io.github.lightheaded.lugu.core.sync.TransportButton
 import io.github.lightheaded.lugu.core.ui.Status
 import io.github.lightheaded.lugu.core.ui.StatusStrip
 import io.github.lightheaded.lugu.playback.PlayerUiState
+import io.github.lightheaded.lugu.playback.ScanJump
 import io.github.lightheaded.lugu.playback.ScanSpeed
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -533,6 +535,7 @@ private fun PortraitPlayerContent(
             onScan = viewModel::startScan,
             onScanSpeed = viewModel::setScanSpeed,
             onScanEnd = viewModel::stopScan,
+            scanJumps = viewModel.scanJumps,
             onTogglePlayPause = viewModel::togglePlayPause,
         )
 
@@ -671,6 +674,7 @@ private fun LandscapePlayerContent(
                 onScan = viewModel::startScan,
                 onScanSpeed = viewModel::setScanSpeed,
                 onScanEnd = viewModel::stopScan,
+                scanJumps = viewModel.scanJumps,
                 onTogglePlayPause = viewModel::togglePlayPause,
             )
 
@@ -884,6 +888,7 @@ private fun TransportRow(
     onScan: (forward: Boolean) -> Unit,
     onScanSpeed: (ScanSpeed) -> Unit,
     onScanEnd: () -> Unit,
+    scanJumps: Flow<ScanJump>,
     onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -921,6 +926,7 @@ private fun TransportRow(
                 onScan = { onScan(false) },
                 onScanSpeed = onScanSpeed,
                 onScanEnd = onScanEnd,
+                scanJumps = scanJumps,
                 size = 60.dp * scale,
             ) {
                 SeekIcon(
@@ -959,6 +965,7 @@ private fun TransportRow(
                 onScan = { onScan(true) },
                 onScanSpeed = onScanSpeed,
                 onScanEnd = onScanEnd,
+                scanJumps = scanJumps,
                 size = 60.dp * scale,
             ) {
                 SeekIcon(

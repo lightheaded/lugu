@@ -972,6 +972,7 @@ pressed, and the chip is right there to change it.
 | A speed picker opens out of a held seek button: 10 s, 1 min, 10 min | done 30 Nov, not yet seen on a device |
 | Each slice of a scan plays 1.5 s, up from 0.7 s | done 30 Nov |
 | Holds within 15 s on the same item become one history entry | done 30 Nov |
+| Each jump shows "Rewound 1 min" over the picker, animated, with the distance from the start of the search | done 30 Nov, not yet seen on a device |
 
 **The speed is the listener's choice now, not the length of the hold.** The scan used to
 grow its step from 5 s to 60 s the longer the button was held. That crossed a chapter, not

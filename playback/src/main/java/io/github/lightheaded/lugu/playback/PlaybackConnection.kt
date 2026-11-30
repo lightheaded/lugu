@@ -28,7 +28,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -547,6 +551,17 @@ class PlaybackConnection @Inject constructor(
     private var scanOriginSec: Double? = null
     private var scanTargetSec: Double? = null
 
+    // One replayed jump: the label starts to listen a frame after the hold, and the first jump
+    // can come before that. startScan clears it, so a new scan never shows the last one's.
+    private val _scanJumps = MutableSharedFlow<ScanJump>(
+        replay = 1,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Every jump of a running scan, so the screen can confirm it. */
+    val scanJumps: SharedFlow<ScanJump> = _scanJumps.asSharedFlow()
+
     /** The step the scan takes now. The picker above a held seek button sets it. */
     @Volatile private var scanSpeed: ScanSpeed = ScanSpeed.START
 
@@ -578,6 +593,7 @@ class PlaybackConnection @Inject constructor(
         scanJob?.cancel()
         scanEndJob?.cancel()
         scanSpeed = ScanSpeed.START
+        _scanJumps.resetReplayCache()
         scanJob = scope.launch {
             val player = controller()
             val context = stateHolder.nowPlaying.value ?: return@launch
@@ -585,14 +601,19 @@ class PlaybackConnection @Inject constructor(
             seekJob?.cancel()
             val pending = pendingSeekMutex.withLock { pendingSeekTargetSec.also { pendingSeekTargetSec = null } }
             var target = pending ?: playerAbsoluteSec()
-            scanOriginSec = continuedSearchOrigin(context) ?: target
+            val origin = continuedSearchOrigin(context) ?: target
+            scanOriginSec = origin
             scanTargetSec = target
             stateHolder.scanning = true
             if (!player.playWhenReady) player.play()
 
             while (true) {
                 val next = ScanPlan.nextTarget(target, forward, scanSpeed.stepSec, context.durationSec)
-                    ?: break
+                if (next == null) {
+                    _scanJumps.tryEmit(ScanJump(forward, stepSec = 0.0, totalSec = target - origin, atEdge = true))
+                    break
+                }
+                _scanJumps.tryEmit(ScanJump(forward, stepSec = kotlin.math.abs(next - target), totalSec = next - origin))
                 target = next
                 scanTargetSec = target
                 seekPlayer(player, context, target)

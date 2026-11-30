@@ -21,6 +21,21 @@ enum class ScanSpeed(val stepSec: Double, val label: String, val spoken: String)
 }
 
 /**
+ * One jump of a scan, for the label that confirms it on screen.
+ *
+ * [stepSec] is the distance this jump moved, which is less than the picked step at an edge.
+ * [totalSec] is signed: how far the scan now is from where the search started, negative
+ * behind it. [atEdge] is true when the scan reached the start, or the stop short of the end,
+ * and moves no further; [stepSec] is then 0.
+ */
+data class ScanJump(
+    val forward: Boolean,
+    val stepSec: Double,
+    val totalSec: Double,
+    val atEdge: Boolean = false,
+)
+
+/**
  * Hold a seek button to scan: the player jumps a step, plays a short slice, and jumps again,
  * so the listener hears where they are and lets go at the place they want.
  *

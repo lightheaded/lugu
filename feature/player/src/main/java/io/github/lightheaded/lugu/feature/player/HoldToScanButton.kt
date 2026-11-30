@@ -1,5 +1,12 @@
 package io.github.lightheaded.lugu.feature.player
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -9,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,13 +29,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -49,7 +60,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import io.github.lightheaded.lugu.core.model.formatLength
+import io.github.lightheaded.lugu.playback.ScanJump
 import io.github.lightheaded.lugu.playback.ScanSpeed
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** The distance the finger moves up for the next speed, and the height of one row. */
 private val PICKER_STEP = 56.dp
@@ -73,6 +88,7 @@ internal fun HoldToScanButton(
     onScan: () -> Unit,
     onScanSpeed: (ScanSpeed) -> Unit,
     onScanEnd: () -> Unit,
+    scanJumps: Flow<ScanJump> = emptyFlow(),
     size: Dp = 60.dp,
     content: @Composable () -> Unit,
 ) {
@@ -85,6 +101,20 @@ internal fun HoldToScanButton(
     val currentOnScanEnd by rememberUpdatedState(onScanEnd)
     var picking by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(ScanSpeed.START) }
+    // The jump on show, and a count that changes on every jump, so two equal jumps in a row
+    // still animate.
+    var jump by remember { mutableStateOf<ScanJump?>(null) }
+    var jumpCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(picking, scanJumps) {
+        if (!picking) {
+            jump = null
+            return@LaunchedEffect
+        }
+        scanJumps.collect {
+            jump = it
+            jumpCount++
+        }
+    }
 
     Box {
         Surface(
@@ -167,9 +197,91 @@ internal fun HoldToScanButton(
                 popupPositionProvider = remember(rowPx) { BottomRowOnAnchor(rowPx) },
                 properties = PopupProperties(focusable = false),
             ) {
-                ScanSpeedPicker(speed)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ScanJumpLabel(jump, jumpCount)
+                    Spacer(Modifier.height(8.dp))
+                    ScanSpeedPicker(speed)
+                }
             }
         }
+    }
+}
+
+/**
+ * What a jump did, in words: "Rewound 1 min", and under it how far the search is from where
+ * it started. Each jump pops in over the last, so a listener who looks at the screen sees every
+ * jump land, not only a number that changes.
+ *
+ * The pill keeps its place before the first jump, so the picker under it does not move.
+ */
+@Composable
+private fun ScanJumpLabel(jump: ScanJump?, jumpCount: Int) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shadowElevation = 6.dp,
+        modifier = Modifier.alpha(if (jump == null) 0f else 1f),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            // The count keys each jump, so two equal jumps in a row still animate. Each frame
+            // draws its own jump, so the one fading out keeps its own text.
+            AnimatedContent(
+                targetState = jumpCount to jump,
+                transitionSpec = {
+                    val rise = if (targetState.second?.forward == true) 1 else -1
+                    (
+                        slideInHorizontally { width -> rise * width / 3 } +
+                            scaleIn(initialScale = 0.8f) +
+                            fadeIn()
+                        ) togetherWith fadeOut() using SizeTransform(clip = false)
+                },
+                label = "scan jump",
+            ) { (_, shown) ->
+                Text(
+                    shown?.let(::scanJumpText) ?: " ",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                jump?.let(::scanTotalText) ?: " ",
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                modifier = Modifier.alpha(0.75f),
+            )
+        }
+    }
+}
+
+/** "Rewound 1 min", "Skipped 10 s", or the edge the scan stopped at. */
+internal fun scanJumpText(jump: ScanJump): String = when {
+    jump.atEdge && jump.forward -> "Near the end"
+    jump.atEdge -> "At the start"
+    jump.forward -> "Skipped ${formatStep(jump.stepSec)}"
+    else -> "Rewound ${formatStep(jump.stepSec)}"
+}
+
+/** How far the search is from where it started: "12 min back", "30 s ahead". */
+internal fun scanTotalText(jump: ScanJump): String {
+    val total = jump.totalSec
+    if (kotlin.math.abs(total) < 1.0) return "Where you started"
+    return "${formatLength(kotlin.math.abs(total))} ${if (total < 0) "back" else "ahead"}"
+}
+
+/** A step in whole units: "10 s", "1 min", "1 min 30 s". */
+private fun formatStep(seconds: Double): String {
+    val whole = kotlin.math.round(seconds).toLong()
+    val minutes = whole / 60
+    val secs = whole % 60
+    return when {
+        minutes == 0L -> "$secs s"
+        secs == 0L -> "$minutes min"
+        else -> "$minutes min $secs s"
     }
 }
 
