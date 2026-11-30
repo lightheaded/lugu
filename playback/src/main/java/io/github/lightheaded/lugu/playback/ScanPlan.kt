@@ -1,20 +1,42 @@
 package io.github.lightheaded.lugu.playback
 
 /**
+ * How far each jump of a scan goes. The listener picks it while they hold a seek button,
+ * by sliding the finger up the picker that opens above the button.
+ *
+ * The three steps cover the three distances a listener looks for: a sentence that was missed
+ * (10 s), the last few minutes (1 min), and the place where they fell asleep, which can be an
+ * hour or more back (10 min).
+ */
+enum class ScanSpeed(val stepSec: Double, val label: String, val spoken: String) {
+    TEN_SECONDS(10.0, "10 s", "10 seconds"),
+    ONE_MINUTE(60.0, "1 min", "1 minute"),
+    TEN_MINUTES(600.0, "10 min", "10 minutes"),
+    ;
+
+    companion object {
+        /** Every hold starts here, so a short hold stays a fine search. */
+        val START = TEN_SECONDS
+    }
+}
+
+/**
  * Hold a seek button to scan: the player jumps a step, plays a short slice, and jumps again,
  * so the listener hears where they are and lets go at the place they want.
  *
- * The steps grow while the button is held. A short hold moves through a few minutes with
- * every sentence or two audible. A long hold crosses a chapter in seconds. Each step starts
- * from the last target, not from where the audio got to, so a scan back moves back the
- * whole step and does not lose the slice it just played.
+ * The step is the [ScanSpeed] the listener picked. Each step starts from the last target, not
+ * from where the audio got to, so a scan back moves back the whole step and does not lose the
+ * slice it just played.
  *
  * Kept apart from the player so the pace can be argued about in a test.
  */
 internal object ScanPlan {
 
-    /** How long each slice plays before the next jump. Long enough to hear a few words. */
-    const val SLICE_MS = 700L
+    /**
+     * How long each slice plays before the next jump. Long enough to hear a sentence, so the
+     * listener can tell whether they know it.
+     */
+    const val SLICE_MS = 1_500L
 
     /**
      * How close to the end a forward scan stops. Past the service's finished tail (20 s), so
@@ -22,13 +44,13 @@ internal object ScanPlan {
      */
     const val END_MARGIN_SEC = 30.0
 
-    /** The jump for a hold that has lasted [heldMs]. */
-    fun stepSec(heldMs: Long): Double = when {
-        heldMs < 2_000L -> 5.0
-        heldMs < 5_000L -> 15.0
-        heldMs < 10_000L -> 30.0
-        else -> 60.0
-    }
+    /**
+     * How long after a scan ends another scan of the same item still counts as the same
+     * search. A listener who looks for their place holds, listens, and holds again, often in
+     * the other direction. The history gets one entry for the whole search: from where it
+     * started to where it ended.
+     */
+    const val MERGE_WINDOW_MS = 15_000L
 
     /**
      * The next target from [fromSec], whole-item seconds, or null when the scan is at its
@@ -43,4 +65,12 @@ internal object ScanPlan {
         if (fromSec <= 0.0) return null
         return maxOf(fromSec - stepSec, 0.0)
     }
+
+    /**
+     * Whether a scan that starts at [nowMs] continues the search that ended at [endedAtMs]
+     * on [endedItemKey]. A scan of another item, or one after [MERGE_WINDOW_MS], is a new
+     * search.
+     */
+    fun continuesSearch(endedItemKey: String, endedAtMs: Long, itemKey: String, nowMs: Long): Boolean =
+        endedItemKey == itemKey && nowMs - endedAtMs in 0..MERGE_WINDOW_MS
 }

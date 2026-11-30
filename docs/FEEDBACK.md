@@ -960,6 +960,33 @@ superset — more of the same kind of thing, never a different answer. The jump 
 same stored filter the chips write, so the landing reads exactly as if the chip had been
 pressed, and the chip is right there to change it.
 
+## Finding the place after falling asleep
+
+> *Sometimes I fall asleep while listening, and in the morning I need to find where I left
+> off. I need bigger jumps than the buttons offer. When holding, a slider could pop out of
+> the button and change the seeking speed: 10 seconds, 1 minute or 10 minutes. I like the
+> short plays while seeking; make them a bit longer. Don't spam the history with seeks.*
+
+| Item | Status |
+|---|---|
+| A speed picker opens out of a held seek button: 10 s, 1 min, 10 min | done 30 Nov, not yet seen on a device |
+| Each slice of a scan plays 1.5 s, up from 0.7 s | done 30 Nov |
+| Holds within 15 s on the same item become one history entry | done 30 Nov |
+
+**The speed is the listener's choice now, not the length of the hold.** The scan used to
+grow its step from 5 s to 60 s the longer the button was held. That crossed a chapter, not
+a night: an hour back took a minute of holding. Now every hold starts at 10 s, and a slide
+up picks 1 min, then 10 min. The picker opens over the button with its slowest row under
+the finger, so the row under the finger is the speed in use, and a tick confirms each
+change. The step changes at once, mid-scan. Letting go anywhere ends the scan.
+
+**One search, one history entry.** A listener who looks for their place holds, listens,
+lets go and holds again, often in the other direction. Each hold used to write its own
+jump. Now a finished scan waits 15 seconds (`ScanPlan.MERGE_WINDOW_MS`) before it goes into
+the history. A hold on the same item in that time continues the search, and the entry
+runs from where the first hold started to where the last one ended. A search that ends
+near its start writes nothing, because the history ignores jumps under 45 s.
+
 ## Earlier findings
 
 - **Notification rewind reset the book to zero, unrecoverably.** Fixed: transport

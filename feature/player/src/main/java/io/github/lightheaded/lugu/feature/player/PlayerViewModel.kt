@@ -11,6 +11,7 @@ import io.github.lightheaded.lugu.core.sync.BookmarkRepository
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
 import io.github.lightheaded.lugu.playback.NowPlaying
 import io.github.lightheaded.lugu.playback.PlaybackConnection
+import io.github.lightheaded.lugu.playback.ScanSpeed
 import io.github.lightheaded.lugu.playback.StartingItem
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -177,6 +178,8 @@ class PlayerViewModel @Inject constructor(
     fun seekTo(absoluteSec: Double) = connection.seekTo(absoluteSec)
 
     fun startScan(forward: Boolean) = connection.startScan(forward)
+
+    fun setScanSpeed(speed: ScanSpeed) = connection.setScanSpeed(speed)
 
     fun stopScan() = connection.stopScan()
 

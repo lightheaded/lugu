@@ -545,9 +545,31 @@ class PlaybackConnection @Inject constructor(
     private var scanJob: kotlinx.coroutines.Job? = null
     private var scanEndJob: kotlinx.coroutines.Job? = null
     private var scanOriginSec: Double? = null
+    private var scanTargetSec: Double? = null
+
+    /** The step the scan takes now. The picker above a held seek button sets it. */
+    @Volatile private var scanSpeed: ScanSpeed = ScanSpeed.START
+
+    /**
+     * A search that ended and is not in the history yet. It waits for
+     * [ScanPlan.MERGE_WINDOW_MS], because the next hold usually continues it.
+     */
+    private var pendingSearch: PendingSearch? = null
+    private var searchRecordJob: kotlinx.coroutines.Job? = null
+
+    private class PendingSearch(
+        val itemId: String,
+        val episodeId: String?,
+        val originSec: Double,
+        val endSec: Double,
+        val endedAtMs: Long,
+    ) {
+        val itemKey get() = scanItemKey(itemId, episodeId)
+    }
 
     /**
      * Scans while a seek button is held: jump a step, play a slice, jump again. See [ScanPlan].
+     * Every hold starts at [ScanSpeed.START]; [setScanSpeed] changes the step while it runs.
      *
      * A paused player starts, because the point is to hear where the scan is. It keeps
      * playing after [stopScan]: the listener let go because they found the place.
@@ -555,6 +577,7 @@ class PlaybackConnection @Inject constructor(
     fun startScan(forward: Boolean) {
         scanJob?.cancel()
         scanEndJob?.cancel()
+        scanSpeed = ScanSpeed.START
         scanJob = scope.launch {
             val player = controller()
             val context = stateHolder.nowPlaying.value ?: return@launch
@@ -562,16 +585,16 @@ class PlaybackConnection @Inject constructor(
             seekJob?.cancel()
             val pending = pendingSeekMutex.withLock { pendingSeekTargetSec.also { pendingSeekTargetSec = null } }
             var target = pending ?: playerAbsoluteSec()
-            scanOriginSec = target
+            scanOriginSec = continuedSearchOrigin(context) ?: target
+            scanTargetSec = target
             stateHolder.scanning = true
             if (!player.playWhenReady) player.play()
 
-            val startedAtMs = android.os.SystemClock.elapsedRealtime()
             while (true) {
-                val heldMs = android.os.SystemClock.elapsedRealtime() - startedAtMs
-                val next = ScanPlan.nextTarget(target, forward, ScanPlan.stepSec(heldMs), context.durationSec)
+                val next = ScanPlan.nextTarget(target, forward, scanSpeed.stepSec, context.durationSec)
                     ?: break
                 target = next
+                scanTargetSec = target
                 seekPlayer(player, context, target)
                 pushState()
                 delay(ScanPlan.SLICE_MS)
@@ -579,35 +602,90 @@ class PlaybackConnection @Inject constructor(
         }
     }
 
-    /** The button is let go. Records the whole scan as one jump, so the history can undo it. */
+    /** The listener moved the picker of a held seek button. The next jump takes the new step. */
+    fun setScanSpeed(speed: ScanSpeed) {
+        scanSpeed = speed
+    }
+
+    /**
+     * The button is let go. The scan goes into the history as one jump, but not at once: a
+     * hold that follows within [ScanPlan.MERGE_WINDOW_MS] continues the same search, and the
+     * whole search becomes one entry. See [continuedSearchOrigin].
+     */
     fun stopScan() {
         val job = scanJob ?: return
         scanJob = null
         job.cancel()
         val origin = scanOriginSec
+        val end = scanTargetSec
         scanOriginSec = null
-        scanEndJob = scope.launch {
-            val context = stateHolder.nowPlaying.value
-            if (origin != null && context != null) {
-                val end = playerAbsoluteSec()
-                val account = authRepository.account()
-                if (account != null) {
-                    withContext(Dispatchers.IO) {
-                        progressRepository.recordJump(
-                            account = account,
-                            itemId = context.libraryItemId,
-                            episodeId = context.episodeId,
-                            fromSec = origin,
-                            toSec = end,
-                            reason = if (end < origin) SeekReasons.SCAN_BACK else SeekReasons.SCAN_FORWARD,
-                        )
-                    }
-                }
+        scanTargetSec = null
+        val context = stateHolder.nowPlaying.value
+        if (origin != null && end != null && context != null) {
+            pendingSearch = PendingSearch(
+                itemId = context.libraryItemId,
+                episodeId = context.episodeId,
+                originSec = origin,
+                endSec = end,
+                endedAtMs = android.os.SystemClock.elapsedRealtime(),
+            )
+            searchRecordJob?.cancel()
+            searchRecordJob = scope.launch {
+                delay(ScanPlan.MERGE_WINDOW_MS)
+                recordPendingSearch()
             }
+        }
+        scanEndJob = scope.launch {
             // The last seek reaches the service through the controller. Wait for it, so the
             // service does not record it as a jump of its own.
             delay(SCAN_SETTLE_MS)
             stateHolder.scanning = false
+        }
+    }
+
+    /**
+     * Where the search started, when this scan continues one that ended moments ago on the
+     * same item, or null for a new search. A search that this scan does not continue goes
+     * into the history now, so that it is not lost and keeps its order.
+     */
+    private fun continuedSearchOrigin(context: NowPlaying): Double? {
+        val earlier = pendingSearch ?: return null
+        val continues = ScanPlan.continuesSearch(
+            endedItemKey = earlier.itemKey,
+            endedAtMs = earlier.endedAtMs,
+            itemKey = scanItemKey(context.libraryItemId, context.episodeId),
+            nowMs = android.os.SystemClock.elapsedRealtime(),
+        )
+        searchRecordJob?.cancel()
+        searchRecordJob = null
+        if (!continues) {
+            recordPendingSearch()
+            return null
+        }
+        pendingSearch = null
+        return earlier.originSec
+    }
+
+    /**
+     * Writes the finished search as one jump, so the history can undo it. The write runs in
+     * a coroutine of its own: neither the scan that called it nor the timer can cancel it
+     * halfway.
+     */
+    private fun recordPendingSearch() {
+        val search = pendingSearch ?: return
+        pendingSearch = null
+        scope.launch {
+            val account = authRepository.account() ?: return@launch
+            withContext(Dispatchers.IO) {
+                progressRepository.recordJump(
+                    account = account,
+                    itemId = search.itemId,
+                    episodeId = search.episodeId,
+                    fromSec = search.originSec,
+                    toSec = search.endSec,
+                    reason = if (search.endSec < search.originSec) SeekReasons.SCAN_BACK else SeekReasons.SCAN_FORWARD,
+                )
+            }
         }
     }
 
@@ -840,3 +918,5 @@ class PlaybackConnection @Inject constructor(
         const val SKIP_FORWARD_FALLBACK_SEC = 30.0
     }
 }
+
+private fun scanItemKey(itemId: String, episodeId: String?) = "$itemId/${episodeId.orEmpty()}"

@@ -7,12 +7,30 @@ import org.junit.Test
 class ScanPlanTest {
 
     @Test
-    fun `the steps grow while the button is held`() {
-        val steps = listOf(0L, 1_999L, 2_000L, 4_999L, 5_000L, 9_999L, 10_000L, 60_000L)
-            .map(ScanPlan::stepSec)
+    fun `the speeds are 10 seconds, 1 minute and 10 minutes, in that order`() {
+        assertThat(ScanSpeed.entries.map(ScanSpeed::stepSec)).isEqualTo(listOf(10.0, 60.0, 600.0))
+        assertThat(ScanSpeed.START).isEqualTo(ScanSpeed.TEN_SECONDS)
+    }
 
-        assertThat(steps).isEqualTo(listOf(5.0, 5.0, 15.0, 15.0, 30.0, 30.0, 60.0, 60.0))
-        assertThat(steps).isInOrder()
+    @Test
+    fun `a slice is long enough to hear a sentence`() {
+        assertThat(ScanPlan.SLICE_MS).isAtLeast(1_000L)
+    }
+
+    @Test
+    fun `a second hold soon after on the same item continues the search`() {
+        assertThat(ScanPlan.continuesSearch("a", endedAtMs = 1_000L, itemKey = "a", nowMs = 5_000L)).isTrue()
+        assertThat(
+            ScanPlan.continuesSearch("a", endedAtMs = 1_000L, itemKey = "a", nowMs = 1_000L + ScanPlan.MERGE_WINDOW_MS),
+        ).isTrue()
+    }
+
+    @Test
+    fun `a hold on another item, or after the window, is a new search`() {
+        assertThat(ScanPlan.continuesSearch("a", endedAtMs = 1_000L, itemKey = "b", nowMs = 2_000L)).isFalse()
+        assertThat(
+            ScanPlan.continuesSearch("a", endedAtMs = 1_000L, itemKey = "a", nowMs = 1_001L + ScanPlan.MERGE_WINDOW_MS),
+        ).isFalse()
     }
 
     @Test

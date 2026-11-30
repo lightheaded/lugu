@@ -70,6 +70,9 @@ The evidence behind that claim is in [docs/research/](docs/research/); the plan 
   never be evicted to make room for one you merely streamed
 - Chapter list, silence skipping, volume boost, a sleep timer that fades out, rewinds
   when you come back and can be extended with a shake
+- **Hold a seek button to scan** with the audio playing, and slide up to pick the step:
+  10 s, 1 min or 10 min — how you find the place where you fell asleep. A whole search is
+  one entry in the position history, so Undo takes you back to where it started
 - Configurable transport: skip durations, which buttons appear where and **in what
   order**, what a headset's next and previous buttons do, speed presets, speed remembered
   per book and per podcast
