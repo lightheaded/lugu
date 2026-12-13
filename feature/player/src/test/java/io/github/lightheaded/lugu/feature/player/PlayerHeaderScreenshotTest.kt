@@ -1,8 +1,6 @@
 package io.github.lightheaded.lugu.feature.player
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.lightheaded.lugu.core.model.parseShowNotes
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.ui.LuguDarkColors
 import io.github.lightheaded.lugu.core.ui.LuguLightColors
@@ -51,7 +50,7 @@ class PlayerHeaderScreenshotTest {
     }
 
     @Test
-    fun `the details view shows the facts and the description in the cover's square`() {
+    fun `the details page shows the dots, the linked facts and the description`() {
         capture("player_details_light", dark = false) { Details() }
     }
 
@@ -62,27 +61,35 @@ class PlayerHeaderScreenshotTest {
 
     @Composable
     private fun Details() {
+        // As on a phone in portrait: the dots above, and the details page as wide as the
+        // screen less 8 dp on each side, as tall as the cover would be.
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 24.dp),
         ) {
-            CoverDetailsToggle(showDetails = true, onChange = {})
-            Spacer(Modifier.height(16.dp))
+            PageDots(count = 2, current = 1, onSelect = {}, modifier = Modifier.height(16.dp))
             PlayerDetailsPane(
                 details = PlayerDetails(
                     facts = listOf(
-                        DetailFact("Read by", "Jefferson Vale"),
-                        DetailFact("Series", "The Breakwater · Book 2 of 3"),
+                        DetailFact("Written by", "James T. R. Corven", PlayerLink.Group(BrowseKind.AUTHORS.id, "James T. R. Corven")),
+                        DetailFact("Read by", "Jefferson Vale", PlayerLink.Group(BrowseKind.NARRATORS.id, "Jefferson Vale")),
+                        DetailFact(
+                            "Series",
+                            "The Breakwater · Book 2 of 3",
+                            PlayerLink.Group(BrowseKind.SERIES.id, "The Breakwater"),
+                        ),
                         DetailFact("Year", "2019"),
                         DetailFact("Genres", "Mystery, Sea stories"),
                         DetailFact("Length", "10 h"),
                     ),
-                    description = "The keeper of the lighthouse comes back to the coast after twenty years, " +
-                        "and finds that the light has been kept burning by somebody else.",
+                    description = parseShowNotes(
+                        "<p>The keeper of the lighthouse comes back to the coast after twenty years, " +
+                            "and finds that the light has been kept burning by <a href=\"https://example.org\">somebody else</a>.</p>",
+                    ),
                     pageLink = PlayerLink.Item("li_falls"),
                 ),
                 onOpenLink = {},
-                modifier = Modifier.fillMaxWidth(0.8f).aspectRatio(1f),
+                modifier = Modifier.fillMaxWidth().height(300.dp),
             )
         }
     }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,9 +20,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -47,9 +49,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -62,11 +61,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -82,9 +82,11 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -111,6 +114,7 @@ import io.github.lightheaded.lugu.playback.ScanSpeed
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -131,8 +135,7 @@ fun PlayerScreen(
     val header = playerHeader(nowPlaying, starting, startingDetails)
     val series by viewModel.seriesLine.collectAsStateWithLifecycle()
     val details by viewModel.details.collectAsStateWithLifecycle()
-    // Kept over a rotation, so turning the phone does not swap the details back for the cover.
-    var showDetails by rememberSaveable { mutableStateOf(false) }
+    val savedPage by viewModel.playerPage.collectAsStateWithLifecycle()
     val rewindNotice by viewModel.rewindNotice.collectAsStateWithLifecycle()
     val continuation by viewModel.continuation.collectAsStateWithLifecycle()
     val sleep by viewModel.sleepTimer.collectAsStateWithLifecycle()
@@ -353,18 +356,6 @@ fun PlayerScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                // In the bar and not in the content, so the status strip that is drawn over
-                // the top of the content never covers it, and it takes no height from the
-                // cover in either layout.
-                actions = {
-                    if (header.titleLink != null) {
-                        CoverDetailsToggle(
-                            showDetails = showDetails,
-                            onChange = { showDetails = it },
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                    }
-                },
             )
         },
     ) { padding ->
@@ -376,8 +367,9 @@ fun PlayerScreen(
                     padding = padding,
                     header = header,
                     series = series,
-                    details = details.takeIf { showDetails },
-                    showDetails = showDetails && header.titleLink != null,
+                    details = details,
+                    savedPage = savedPage,
+                    onPageChosen = viewModel::setPlayerPage,
                     state = state,
                     settings = settings,
                     sleep = sleep,
@@ -403,8 +395,9 @@ fun PlayerScreen(
                     padding = padding,
                     header = header,
                     series = series,
-                    details = details.takeIf { showDetails },
-                    showDetails = showDetails && header.titleLink != null,
+                    details = details,
+                    savedPage = savedPage,
+                    onPageChosen = viewModel::setPlayerPage,
                     state = state,
                     settings = settings,
                     sleep = sleep,
@@ -461,7 +454,8 @@ private fun PortraitPlayerContent(
     header: PlayerHeader,
     series: SeriesLine?,
     details: PlayerDetails?,
-    showDetails: Boolean,
+    savedPage: Int?,
+    onPageChosen: (Int) -> Unit,
     state: PlayerUiState,
     settings: PlayerSettings,
     sleep: SleepTimerState,
@@ -486,26 +480,23 @@ private fun PortraitPlayerContent(
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(16.dp))
-        CoverOrDetails(
+        CoverCarousel(
             header = header,
             details = details,
-            showDetails = showDetails,
+            savedPage = savedPage,
+            onPageChosen = onPageChosen,
             onOpenLink = onOpenLink,
             /*
              * The cover is the one thing here that can give up space, so it does: it is
              * measured last, from the height the rest leaves, and stays square. On a
              * normal phone that height is more than 80% of the width, so the cover is the
              * same size as before. On a small phone or at a large font it shrinks, and
-             * the transport stays on screen. wrapContentWidth turns the fixed 80% into a
-             * ceiling, so the square can be narrower than that. The details view takes
-             * the same square, so a swap moves nothing under it.
+             * the transport stays on screen. The dots take the 16 dp that was a spacer.
              */
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .fillMaxWidth(0.8f)
-                .wrapContentWidth()
-                .aspectRatio(1f, matchHeightConstraintsFirst = true),
+            widthFraction = 0.8f,
+            heightFraction = 1f,
+            bleed = PORTRAIT_DETAILS_BLEED,
+            modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
         )
 
         Spacer(Modifier.height(24.dp))
@@ -617,7 +608,8 @@ private fun LandscapePlayerContent(
     header: PlayerHeader,
     series: SeriesLine?,
     details: PlayerDetails?,
-    showDetails: Boolean,
+    savedPage: Int?,
+    onPageChosen: (Int) -> Unit,
     state: PlayerUiState,
     settings: PlayerSettings,
     sleep: SleepTimerState,
@@ -647,15 +639,19 @@ private fun LandscapePlayerContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            CoverOrDetails(
+            CoverCarousel(
                 header = header,
                 details = details,
-                showDetails = showDetails,
+                savedPage = savedPage,
+                onPageChosen = onPageChosen,
                 onOpenLink = onOpenLink,
                 // Bounded by the row's height rather than by width, because width is the
                 // scarce dimension in landscape and height is what a phone on its side
-                // still has plenty of.
-                modifier = Modifier.fillMaxHeight(0.75f).aspectRatio(1f, matchHeightConstraintsFirst = true),
+                // still has plenty of. The details page takes this half of the screen.
+                widthFraction = 1f,
+                heightFraction = 0.75f,
+                bleed = 0.dp,
+                modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
             TitleAndAuthor(
@@ -738,57 +734,142 @@ private fun LandscapePlayerContent(
 }
 
 /**
- * The cover, or in its place the details view. One box with the cover's size, so the swap
- * changes what is in the square and nothing around it.
+ * The cover and the details, as two pages side by side. A sideways swipe moves between them,
+ * and two dots above them say which one is on screen.
+ *
+ * The dots are above and not under, in the space the cover always had above it, so the title
+ * under the cover stays where it was.
+ *
+ * The page on screen is kept in the prefs, and the carousel opens at it the next time, also
+ * after a restart: somebody who reads the details each time should not swipe to them each
+ * time. Until the prefs answer, the space stays empty, so the cover does not show first and
+ * then jump. With nothing playing there is no details page, and no dots.
+ *
+ * Both pages have the cover's height, so a swipe moves nothing under them. The cover is a
+ * square of [widthFraction] of the width, or [heightFraction] of the height, whichever is
+ * smaller. The details page is wider: it reaches [bleed] past the column's margin on each
+ * side. The details scroll up and down inside their page. The pager takes only sideways
+ * drags, so a scroll of the details does not turn the page.
  */
 @Composable
-private fun CoverOrDetails(
+private fun CoverCarousel(
     header: PlayerHeader,
     details: PlayerDetails?,
-    showDetails: Boolean,
+    savedPage: Int?,
+    onPageChosen: (Int) -> Unit,
     onOpenLink: (PlayerLink) -> Unit,
+    widthFraction: Float,
+    heightFraction: Float,
+    bleed: Dp,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier) {
-        if (showDetails) {
-            PlayerDetailsPane(details = details, onOpenLink = onOpenLink, modifier = Modifier.fillMaxSize())
-        } else {
-            CoverArt(
-                coverUrl = header.coverUrl,
-                title = header.title,
-                link = header.titleLink,
-                onOpen = { header.titleLink?.let(onOpenLink) },
-                modifier = Modifier.fillMaxSize(),
+    val pageCount = if (header.titleLink != null) 2 else 1
+    BoxWithConstraints(modifier, contentAlignment = Alignment.TopCenter) {
+        val side = min(maxWidth * widthFraction, (maxHeight - PAGE_DOTS_HEIGHT) * heightFraction)
+            .coerceAtLeast(0.dp)
+        val pagesWidth = maxWidth + bleed * 2
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (savedPage == null) {
+                Spacer(Modifier.height(PAGE_DOTS_HEIGHT + side))
+                return@Column
+            }
+            // A new state when the page count changes: an item that starts has one page
+            // until it has loaded, and then it opens at the page that was kept.
+            key(pageCount) {
+                val pagerState = rememberPagerState(initialPage = savedPage.coerceAtMost(pageCount - 1)) { pageCount }
+                val scope = rememberCoroutineScope()
+                LaunchedEffect(pagerState, pageCount) {
+                    if (pageCount < 2) return@LaunchedEffect
+                    snapshotFlow { pagerState.settledPage }.drop(1).collect(onPageChosen)
+                }
+                PageDots(
+                    count = pageCount,
+                    current = pagerState.currentPage,
+                    onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
+                    modifier = Modifier.height(PAGE_DOTS_HEIGHT),
+                )
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.requiredWidth(pagesWidth).height(side),
+                ) { page ->
+                    if (page == 0) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CoverArt(
+                                coverUrl = header.coverUrl,
+                                title = header.title,
+                                link = header.titleLink,
+                                onOpen = { header.titleLink?.let(onOpenLink) },
+                                modifier = Modifier.size(side),
+                            )
+                        }
+                    } else {
+                        PlayerDetailsPane(details = details, onOpenLink = onOpenLink, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The names of the two pages, for a screen reader. */
+private val PAGE_NAMES = listOf("cover", "details")
+
+/**
+ * One dot for each page, the one on screen in the accent colour.
+ *
+ * Too small to tap, so they do not pretend to be buttons. A screen reader hears "Page 1 of 2,
+ * cover", and gets an action for each other page, because a swipe is not how it turns one.
+ * With one page there is nothing to say, so the row is empty and keeps its height.
+ */
+@Composable
+internal fun PageDots(count: Int, current: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            if (count < 2) return@semantics
+            contentDescription = pageDotsDescription(current, count)
+            customActions = (0 until count).filter { it != current }.map { page ->
+                CustomAccessibilityAction("Show ${pageName(page)}") {
+                    onSelect(page)
+                    true
+                }
+            }
+        },
+    ) {
+        if (count < 2) return@Row
+        repeat(count) { page ->
+            Box(
+                Modifier
+                    .size(PAGE_DOT_SIZE)
+                    .clip(CircleShape)
+                    .background(
+                        if (page == current) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        },
+                    ),
             )
         }
     }
 }
 
+/** "Page 1 of 2, cover". */
+internal fun pageDotsDescription(current: Int, count: Int): String =
+    "Page ${current + 1} of $count, ${pageName(current)}"
+
+private fun pageName(page: Int): String = PAGE_NAMES.getOrElse(page) { "page ${page + 1}" }
+
+/** The dots' row: the 16 dp that the cover always had above it. */
+private val PAGE_DOTS_HEIGHT = 16.dp
+private val PAGE_DOT_SIZE = 8.dp
+
 /**
- * "Cover" and "Details": which of the two the square at the top of the player shows.
- *
- * Two labelled segments rather than an icon, so it says what it does, and so the one that is
- * on shows as on.
+ * How far past the column's margin the details page reaches in portrait, on each side. The
+ * margin is 24 dp, so the page stops 8 dp from the edge of the screen.
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun CoverDetailsToggle(
-    showDetails: Boolean,
-    onChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SingleChoiceSegmentedButtonRow(modifier) {
-        listOf("Cover" to false, "Details" to true).forEachIndexed { index, (label, value) ->
-            SegmentedButton(
-                selected = showDetails == value,
-                onClick = { onChange(value) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
-                icon = {},
-                label = { Text(label, maxLines = 1) },
-            )
-        }
-    }
-}
+private val PORTRAIT_DETAILS_BLEED = 16.dp
 
 /** The cover art. The biggest thing on the screen, and it looks like the book, so it goes
  * where the book does: the book's page, or for a podcast the episode's page (see [titleLink]).

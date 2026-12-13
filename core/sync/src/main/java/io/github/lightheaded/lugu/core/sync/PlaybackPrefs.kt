@@ -240,6 +240,17 @@ class PlaybackPrefs @Inject constructor(
         }
     }
 
+    /**
+     * Which page of the carousel at the top of Now playing shows: 0 for the cover, 1 for the
+     * details. Kept over a restart, because somebody who reads the details each time should
+     * not swipe to them each time.
+     */
+    val playerPage: Flow<Int> = store.data.map { (it[PLAYER_PAGE] ?: 0).coerceIn(0, 1) }
+
+    suspend fun setPlayerPage(page: Int) {
+        store.edit { it[PLAYER_PAGE] = page.coerceIn(0, 1) }
+    }
+
     suspend fun setAnnounceSkips(enabled: Boolean) {
         store.edit { it[ANNOUNCE_SKIPS] = enabled }
     }
@@ -429,5 +440,6 @@ class PlaybackPrefs @Inject constructor(
         val AUTO_PLAY_ENABLED = booleanPreferencesKey("auto_play_enabled")
         val AUTO_PLAY_WAIT = intPreferencesKey("auto_play_wait_sec")
         val AUTO_PLAY_DEVICES = stringSetPreferencesKey("auto_play_devices")
+        val PLAYER_PAGE = intPreferencesKey("player_page")
     }
 }

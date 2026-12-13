@@ -10,6 +10,7 @@ import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.BookmarkRepository
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
+import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.playback.NowPlaying
 import io.github.lightheaded.lugu.playback.PlaybackConnection
 import io.github.lightheaded.lugu.playback.ScanJump
@@ -55,7 +56,20 @@ class PlayerViewModel @Inject constructor(
     private val bookmarkRepository: BookmarkRepository,
     private val libraryRepository: LibraryRepository,
     private val transcodingDismissals: TranscodingNoticeDismissals,
+    private val playbackPrefs: PlaybackPrefs,
 ) : ViewModel() {
+
+    /**
+     * The page of the carousel at the top of the player that was on screen last: 0 for the
+     * cover, 1 for the details. Null until the prefs answer, so the carousel is made at the
+     * right page and does not show the cover first and then jump.
+     */
+    val playerPage: StateFlow<Int?> = playbackPrefs.playerPage
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun setPlayerPage(page: Int) {
+        viewModelScope.launch { playbackPrefs.setPlayerPage(page) }
+    }
 
     val state = connection.state
     val nowPlaying = connection.nowPlaying
