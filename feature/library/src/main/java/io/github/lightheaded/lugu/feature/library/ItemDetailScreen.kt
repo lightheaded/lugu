@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Schedule
@@ -177,7 +178,12 @@ fun ItemDetailScreen(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     },
-                    actions = { state.webUrl?.let { WebClientAction(url = it) } },
+                    actions = {
+                        state.webUrl?.let { WebClientAction(url = it) }
+                        if (state.item != null) {
+                            PageMenu(refreshingCover = state.refreshingCover, onRefreshCover = viewModel::refreshCover)
+                        }
+                    },
                 )
             }
         },
@@ -646,6 +652,32 @@ private fun WebClientAction(url: String) {
     val uriHandler = LocalUriHandler.current
     IconButton(onClick = { runCatching { uriHandler.openUri(url) } }) {
         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in your browser")
+    }
+}
+
+/**
+ * The page's own menu, in the top bar: actions about the item as a whole that are rare
+ * enough to stay out of sight. Today one: "Refresh cover", for a cover that changed on the
+ * server and still shows the old picture here.
+ */
+@Composable
+internal fun PageMenu(refreshingCover: Boolean, onRefreshCover: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Default.MoreVert, contentDescription = "More options")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Refresh cover") },
+                enabled = !refreshingCover,
+                onClick = {
+                    expanded = false
+                    onRefreshCover()
+                },
+                leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+            )
+        }
     }
 }
 

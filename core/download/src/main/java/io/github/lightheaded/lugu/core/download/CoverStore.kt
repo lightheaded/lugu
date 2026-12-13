@@ -29,6 +29,13 @@ import okhttp3.Request
  * download is queued and removed when the last download for that item goes, so its lifetime
  * is the download's lifetime and nothing has to expire it.
  *
+ * ## A cover that changed on the server
+ *
+ * Each stored cover has a stamp: the [CoverVersion] it was fetched at, in a directory of its
+ * own. When the item's version moves on, [fetch] and [refreshStale] fetch the cover again.
+ * The new picture replaces the old one only when it is complete, so a fetch that fails, or a
+ * phone with no signal, keeps the old cover. An old cover is better than a blank square.
+ *
  * ## One file per item, not per width
  *
  * Callers ask for a cover at a width — 400 for a list row, 600 for a now-playing screen — and
@@ -50,6 +57,7 @@ class CoverStore @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val client: AbsClient,
     private val okHttpClient: OkHttpClient,
+    private val versions: CoverVersionSource = CoverVersionSource.NONE,
 ) {
 
     /**
@@ -75,28 +83,76 @@ class CoverStore @Inject constructor(
     fun file(itemId: String): File? = coverFile(itemId)?.takeIf { it.isFile && it.length() > 0 }
 
     /**
-     * Fetches and stores the cover, unless it is already here.
+     * Fetches and stores the cover, unless the current one is already here.
      *
      * Returns whether a cover is on disk afterwards rather than throwing, because every
      * caller wants the same thing from a failure: carry on. An item with no cover art at all
      * is an ordinary, permanent state — plenty of podcasts have none — and it must not read
-     * as a download that went wrong.
+     * as a download that went wrong. A stored cover that is out of date is fetched again, and
+     * stays if that fails, so the answer is true then too.
      */
     suspend fun fetch(itemId: String): Boolean = withContext(Dispatchers.IO) {
         val target = coverFile(itemId) ?: return@withContext false
-        if (target.isFile && target.length() > 0) return@withContext true
+        val version = versions.versionOf(itemId)
+        if (isCurrent(itemId, target, version)) return@withContext true
         fetching.withLock {
             // Re-checked inside the lock, which is what makes the common concurrent case free
             // rather than merely safe: queueing eight episodes of one podcast asks for the
             // same cover eight times, and seven of those now find it already here.
-            if (target.isFile && target.length() > 0) return@withLock true
-            runCatching { download(itemId, target) }.isSuccess
+            if (isCurrent(itemId, target, version)) return@withLock true
+            runCatching { download(itemId, target, version) }.isSuccess || target.hasPicture()
         }
     }
+
+    /**
+     * Fetches the cover again whatever its stamp says, for "Refresh cover", and stamps it
+     * with [version]: the version the item has once the refresh is published.
+     *
+     * Returns whether the new picture is in place. On a failure the old one stays.
+     */
+    suspend fun refetch(itemId: String, version: String?): Boolean = withContext(Dispatchers.IO) {
+        val target = coverFile(itemId) ?: return@withContext false
+        fetching.withLock { runCatching { download(itemId, target, version) }.isSuccess }
+    }
+
+    /** Whether the item has a stored cover at all, current or not. */
+    fun has(itemId: String): Boolean = file(itemId) != null
+
+    /**
+     * Fetches again each stored cover whose item has a new version, and returns how many it
+     * replaced. Run each time the versions change, which is after a sync wrote the mirror.
+     * Only downloaded items have a stored cover, so this is a short list of `stat` calls
+     * when nothing changed.
+     */
+    suspend fun refreshStale(current: Map<String, String>): Int = withContext(Dispatchers.IO) {
+        val stale = directory().listFiles().orEmpty()
+            .filter { it.isFile && CoverId.isValid(it.name) }
+            .map { it.name }
+            .filter { CoverVersion.isStale(storedVersion(it), current[it]) }
+        stale.count { itemId ->
+            val target = coverFile(itemId) ?: return@count false
+            fetching.withLock {
+                // Read again in the lock: another fetch may have done it meanwhile.
+                CoverVersion.isStale(storedVersion(itemId), current[itemId]) &&
+                    runCatching { download(itemId, target, current[itemId]) }.isSuccess
+            }
+        }
+    }
+
+    /** The version the stored cover was fetched at, or null if it has no stamp. */
+    internal fun storedVersion(itemId: String): String? =
+        stampFile(itemId)?.takeIf { it.isFile }?.let { runCatching { it.readText().trim() }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+
+    private fun isCurrent(itemId: String, target: File, version: String?): Boolean =
+        target.hasPicture() && !CoverVersion.isStale(storedVersion(itemId), version)
+
+    private fun File.hasPicture(): Boolean = isFile && length() > 0
 
     /** Dropped when the last download for the item is. Silent: there may never have been one. */
     fun remove(itemId: String) {
         coverFile(itemId)?.delete()
+        stampFile(itemId)?.delete()
     }
 
     /**
@@ -109,6 +165,7 @@ class CoverStore @Inject constructor(
      * against the rows that actually exist. Anything left over is an orphan by definition.
      */
     suspend fun retainOnly(itemIds: Set<String>): Int = withContext(Dispatchers.IO) {
+        stampDirectory().listFiles().orEmpty().forEach { if (it.name !in itemIds) it.delete() }
         val files = directory().listFiles().orEmpty()
         files.count { it.name !in itemIds && it.delete() }
     }
@@ -117,9 +174,14 @@ class CoverStore @Inject constructor(
      * Written to a temporary file and moved into place, so a fetch cut off halfway cannot
      * leave a truncated image that every later call would then trust — the same reason the
      * download engine verifies byte counts rather than trusting a file's existence.
+     *
+     * The rename replaces an old cover in one step, so there is never a moment with no
+     * cover. The stamp is written after the rename: a stop between the two leaves a stamp
+     * that is out of date, and that costs one more fetch, never a wrong picture kept.
      */
-    private suspend fun download(itemId: String, target: File) {
-        val url = client.coverUrl(itemId, STORED_WIDTH)
+    private suspend fun download(itemId: String, target: File, version: String?) {
+        val base = client.coverUrl(itemId, STORED_WIDTH)
+        val url = version?.let { CoverVersion.withVersion(base, it) } ?: base
         okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Cover request answered ${response.code}")
             val body = response.body ?: throw IOException("Cover request answered with nothing")
@@ -135,9 +197,23 @@ class CoverStore @Inject constructor(
                 throw IOException("Could not store the cover")
             }
         }
+        stampFile(itemId)?.let { stamp ->
+            if (version == null) {
+                stamp.delete()
+            } else {
+                stamp.parentFile?.mkdirs()
+                stamp.writeText(version)
+            }
+        }
     }
 
     private fun directory(): File = File(context.filesDir, DIRECTORY)
+
+    /** Beside the covers and not in their directory, where each name must be an item id. */
+    private fun stampDirectory(): File = File(context.filesDir, STAMP_DIRECTORY)
+
+    private fun stampFile(itemId: String): File? =
+        if (CoverId.isValid(itemId)) File(stampDirectory(), itemId) else null
 
     /**
      * The file an id maps to, or null if the id is not one. See [CoverId].
@@ -150,6 +226,7 @@ class CoverStore @Inject constructor(
 
     companion object {
         private const val DIRECTORY = "downloaded-covers"
+        private const val STAMP_DIRECTORY = "downloaded-cover-stamps"
 
         /** The largest width anything asks for; everything else is a downscale of it. */
         const val STORED_WIDTH = 600

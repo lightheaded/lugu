@@ -41,6 +41,20 @@ internal fun queuedNote(outcome: DownloadQueued): String? = when (outcome) {
     DownloadQueued.WAITING_FOR_SIGN_IN -> QUEUED_SIGN_IN_NOTE
 }
 
+/**
+ * What "Refresh cover" says when it could not ask the server. The cover on screen stays, and
+ * the words say so, because a listener with no signal must not think it is gone.
+ */
+internal const val COVER_NOT_REFRESHED_NOTE =
+    "Could not reach the server. The cover stays as it is."
+
+/** What "Refresh cover" says when the server answered and the new cover is in place. */
+internal const val COVER_REFRESHED_NOTE = "Cover refreshed"
+
+/** The text for a failed "Refresh cover": an ended session, or no server. */
+internal fun coverRefreshFailureText(failure: Throwable): String =
+    if (failure.isSessionEnded()) SESSION_ENDED_ACTION_NOTE else COVER_NOT_REFRESHED_NOTE
+
 /** The text for a failed sync: the ended session in words, anything else as it came. */
 internal fun syncFailureText(failure: Throwable, fallback: String): String =
     if (failure.isSessionEnded()) SESSION_ENDED_NOTE else failure.message ?: fallback

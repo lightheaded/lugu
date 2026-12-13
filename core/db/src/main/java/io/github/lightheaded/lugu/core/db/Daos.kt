@@ -241,6 +241,15 @@ interface LibraryItemDao {
     )
     suspend fun existingIds(serverId: String, userId: String, ids: List<String>): List<String>
 
+    /**
+     * What decides which cover an item has, for every item of one account.
+     *
+     * Narrow on purpose: image loading asks this for every cover on screen, so it must not
+     * pull the descriptions and the raw payloads with it.
+     */
+    @Query("SELECT id, coverPath, updatedAtMs FROM library_item WHERE serverId = :serverId AND userId = :userId")
+    fun observeCoverStamps(serverId: String, userId: String): Flow<List<CoverStampRow>>
+
     @Upsert
     suspend fun upsertAll(items: List<LibraryItemEntity>)
 
@@ -2105,4 +2114,11 @@ data class DownloadSeriesPlace(
     val libraryItemId: String,
     val seriesTitle: String,
     val seriesSequence: Double?,
+)
+
+/** One item's cover facts: see [LibraryItemDao.observeCoverStamps]. */
+data class CoverStampRow(
+    val id: String,
+    val coverPath: String?,
+    val updatedAtMs: Long,
 )

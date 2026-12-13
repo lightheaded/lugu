@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.lightheaded.lugu.core.db.CollectionSummary
 import io.github.lightheaded.lugu.core.db.DownloadEntity
+import io.github.lightheaded.lugu.core.download.CoverStore
+import io.github.lightheaded.lugu.core.download.CoverVersion
+import io.github.lightheaded.lugu.core.download.CoverVersions
 import io.github.lightheaded.lugu.core.download.DownloadRepository
 import io.github.lightheaded.lugu.core.download.DownloadStatus
 import io.github.lightheaded.lugu.core.model.EpisodeSort
@@ -35,12 +38,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -182,6 +187,8 @@ data class ItemDetailUiState(
      * tells the listener nothing that a busy button does not.
      */
     val fetchingNewEpisodes: Boolean = false,
+    /** Whether "Refresh cover" waits for the server. The menu item is off meanwhile. */
+    val refreshingCover: Boolean = false,
     val message: String? = null,
 )
 
@@ -239,6 +246,7 @@ private data class ItemDetailExtras(
     val trim: PodcastTrim = PodcastTrim.NONE,
     val trimIsOwn: Boolean = false,
     val fetchingNewEpisodes: Boolean = false,
+    val refreshingCover: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -254,6 +262,8 @@ class ItemDetailViewModel @Inject constructor(
     private val serverEpisodeFetchRepository: ServerEpisodeFetchRepository,
     private val libraryPrefs: LibraryPrefs,
     private val playbackPrefs: PlaybackPrefs,
+    private val coverStore: CoverStore,
+    private val coverVersions: CoverVersions,
 ) : ViewModel() {
 
     private val itemId: String = checkNotNull(savedStateHandle["itemId"])
@@ -276,6 +286,17 @@ class ItemDetailViewModel @Inject constructor(
 
     /** True once the detail sync on open has ended, with or without an answer. */
     private val detailSyncEnded = MutableStateFlow(false)
+
+    /**
+     * The cover's version, so that the cover on this page loads again when it changes: after
+     * a sync brought a new one, and after "Refresh cover". The same URL would not load again.
+     */
+    private val coverVersion: Flow<String?> = coverVersions.versions
+        .map { it[itemId] }
+        .onStart { emit(null) }
+        .distinctUntilChanged()
+
+    private val refreshingCover = MutableStateFlow(false)
 
     /** The last change that can be taken back, while it still can. */
     internal val undo: StateFlow<PageUndo?> = pendingUndo
@@ -302,8 +323,10 @@ class ItemDetailViewModel @Inject constructor(
                     libraryRepository.observeEpisodes(current, itemId),
                     progressRepository.observeAll(current),
                     downloadRepository.observeForItem(current, itemId),
-                    combine(message, detailSyncEnded) { note, ended -> note to ended },
-                ) { item, episodes, progress, downloads, (note, syncEnded) ->
+                    combine(message, detailSyncEnded, coverVersion) { note, ended, version ->
+                        Triple(note, ended, version)
+                    },
+                ) { item, episodes, progress, downloads, (note, syncEnded, version) ->
                     val byKey = progress.associateBy { "${it.libraryItemId}#${it.episodeId.orEmpty()}" }
                     val downloadsByEpisode = downloads.associateBy { it.episodeId.orEmpty() }
                     val itemProgress = byKey["$itemId#"]
@@ -316,7 +339,9 @@ class ItemDetailViewModel @Inject constructor(
                         progressFraction = itemProgress?.progress?.toFloat()?.coerceIn(0f, 1f) ?: 0f,
                         positionSec = itemProgress?.currentTimeSec ?: 0.0,
                         isFinished = itemProgress?.isFinished == true,
-                        coverUrl = "${current.baseUrl}/api/items/$itemId/cover?width=600",
+                        coverUrl = "${current.baseUrl}/api/items/$itemId/cover?width=600".let { url ->
+                            version?.let { CoverVersion.withVersion(url, it) } ?: url
+                        },
                         webUrl = WebClient.item(current.baseUrl, itemId),
                         download = downloadsByEpisode[""],
                         message = note,
@@ -379,9 +404,9 @@ class ItemDetailViewModel @Inject constructor(
         seriesMemberships,
         playbackPrefs.observeTrimFor(itemId),
         trimIsOwn,
-        fetchingNewEpisodes,
-    ) { choices, series, trim, isOwn, fetching ->
-        ItemDetailExtras(choices, series, trim, isOwn, fetching)
+        combine(fetchingNewEpisodes, refreshingCover) { fetching, refreshing -> fetching to refreshing },
+    ) { choices, series, trim, isOwn, (fetching, refreshing) ->
+        ItemDetailExtras(choices, series, trim, isOwn, fetching, refreshing)
     }
 
     /**
@@ -419,6 +444,7 @@ class ItemDetailViewModel @Inject constructor(
             trim = extra.trim,
             trimIsOwn = extra.trimIsOwn,
             fetchingNewEpisodes = extra.fetchingNewEpisodes,
+            refreshingCover = extra.refreshingCover,
             // From base.episodes — the whole feed, before the search box and the filter
             // chip narrow it to `visible` — so the target does not change depending on
             // what the listener happens to have typed or picked.
@@ -873,6 +899,38 @@ class ItemDetailViewModel @Inject constructor(
                 )
             } finally {
                 fetchingNewEpisodes.value = false
+            }
+        }
+    }
+
+    /**
+     * Asks the server for the item again, and shows its cover as the server has it now.
+     *
+     * For a cover that changed on the server and did not reach this phone. The item's
+     * version changes, so every cache of the old picture misses, and a downloaded item's
+     * stored cover is fetched again. With no server, nothing changes: the old cover stays,
+     * the stored one too, and the message says so. Nothing is lost, so there is no undo.
+     */
+    fun refreshCover() {
+        if (refreshingCover.value) return
+        val current = account.value ?: return
+        refreshingCover.value = true
+        viewModelScope.launch {
+            try {
+                libraryRepository.syncItemDetail(current, itemId).fold(
+                    onSuccess = {
+                        // The stored file first, then the new version: the cover on this
+                        // page reloads when the version changes, and must find the new file.
+                        val now = System.currentTimeMillis()
+                        val fetched = !coverStore.has(itemId) ||
+                            coverStore.refetch(itemId, coverVersions.versionAfterRefresh(itemId, now))
+                        coverVersions.markRefreshed(itemId, now)
+                        message.value = if (fetched) COVER_REFRESHED_NOTE else COVER_NOT_REFRESHED_NOTE
+                    },
+                    onFailure = { message.value = coverRefreshFailureText(it) },
+                )
+            } finally {
+                refreshingCover.value = false
             }
         }
     }

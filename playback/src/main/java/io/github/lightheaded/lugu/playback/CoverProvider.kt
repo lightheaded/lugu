@@ -15,6 +15,8 @@ import dagger.hilt.components.SingletonComponent
 import io.github.lightheaded.lugu.core.api.AbsClient
 import io.github.lightheaded.lugu.core.download.CoverId
 import io.github.lightheaded.lugu.core.download.CoverStore
+import io.github.lightheaded.lugu.core.download.CoverVersion
+import io.github.lightheaded.lugu.core.download.CoverVersions
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -111,6 +113,9 @@ class CoverProvider : ContentProvider() {
         val context = context ?: return null
         val itemId = itemIdOf(uri) ?: return null
         val width = uri.getQueryParameter(WIDTH)?.toIntOrNull() ?: DEFAULT_WIDTH
+        // Written by [uri] in this app, but read from a URI another process hands back, so
+        // it is checked before it becomes part of a file name.
+        val version = uri.getQueryParameter(VERSION)?.takeIf(CoverVersion::isValid)
 
         // A downloaded item answers from its own stored cover, before anything considers the
         // network. This is the case the cache below could never cover: a car in a garage with
@@ -120,9 +125,9 @@ class CoverProvider : ContentProvider() {
             return ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY)
         }
 
-        val cached = cacheFile(context, itemId, width)
+        val cached = cacheFile(context, itemId, width, version)
         if (!cached.isFresh()) {
-            runCatching { download(context, itemId, width, cached) }.getOrElse { return null }
+            runCatching { download(context, itemId, width, version, cached) }.getOrElse { return null }
         }
         if (!cached.isFile || cached.length() == 0L) return null
         return ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -157,12 +162,13 @@ class CoverProvider : ContentProvider() {
      * every other request. Written to a temporary file and moved into place, so a fetch cut
      * off halfway cannot leave a truncated image that the cache would then trust.
      */
-    private fun download(context: Context, itemId: String, width: Int, target: File) {
+    private fun download(context: Context, itemId: String, width: Int, version: String?, target: File) {
         val dependencies = EntryPointAccessors.fromApplication(
             context.applicationContext,
             CoverDependencies::class.java,
         )
-        val url = runBlocking { dependencies.absClient().coverUrl(itemId, width) }
+        val base = runBlocking { dependencies.absClient().coverUrl(itemId, width) }
+        val url = version?.let { CoverVersion.withVersion(base, it) } ?: base
         val request = Request.Builder().url(url).build()
         dependencies.okHttpClient().newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Cover request answered ${response.code}")
@@ -191,8 +197,9 @@ class CoverProvider : ContentProvider() {
             .forEach { it.delete() }
     }
 
-    private fun cacheFile(context: Context, itemId: String, width: Int): File =
-        File(File(context.cacheDir, CACHE_DIRECTORY), "${itemId}_$width")
+    /** One file per version, so a cover that changed is a miss. The old one ages out in [prune]. */
+    private fun cacheFile(context: Context, itemId: String, width: Int, version: String?): File =
+        File(File(context.cacheDir, CACHE_DIRECTORY), listOfNotNull(itemId, width.toString(), version).joinToString("_"))
 
     private fun File.isFresh(): Boolean =
         isFile && length() > 0 && System.currentTimeMillis() - lastModified() < CACHE_TTL_MS
@@ -218,19 +225,23 @@ class CoverProvider : ContentProvider() {
         fun absClient(): AbsClient
 
         fun coverStore(): CoverStore
+
+        fun coverVersions(): CoverVersions
     }
 
     companion object {
         private const val COVER_PATH = "cover"
         private const val WIDTH = "width"
+        private const val VERSION = "v"
         private const val DEFAULT_WIDTH = 400
         private const val CACHE_DIRECTORY = "auto-covers"
         private const val MAX_CACHED_COVERS = 400
 
         /**
-         * A cover changes when somebody edits the item, which is rare, and a stale one is a
-         * cosmetic problem for a day. Re-fetching more eagerly would mean a car with no signal
-         * losing pictures it already had.
+         * A cover that changed on the server has a new version in its URI, and so a new
+         * file here. The time limit is for a URI with no version, made before the mirror
+         * answered. Re-fetching more eagerly would mean a car with no signal losing pictures
+         * it already had.
          */
         private const val CACHE_TTL_MS = 24L * 60 * 60 * 1000
 
@@ -240,14 +251,24 @@ class CoverProvider : ContentProvider() {
          * The authority carries the application id, so a debug build and a release build
          * installed side by side serve their own covers rather than fighting over one
          * authority — the same reason the automation actions are namespaced.
+         *
+         * The item's [CoverVersion] goes in too, because a car caches artwork by URI: a new
+         * cover on the server must be a new URI, or the car keeps the old picture.
          */
-        fun uri(context: Context, itemId: String, width: Int = DEFAULT_WIDTH): Uri =
-            Uri.Builder()
+        fun uri(context: Context, itemId: String, width: Int = DEFAULT_WIDTH): Uri {
+            val version = runCatching {
+                EntryPointAccessors.fromApplication(context.applicationContext, CoverDependencies::class.java)
+                    .coverVersions()
+                    .currentVersionOf(itemId)
+            }.getOrNull()
+            return Uri.Builder()
                 .scheme("content")
                 .authority("${context.packageName}.covers")
                 .appendPath(COVER_PATH)
                 .appendPath(itemId)
                 .appendQueryParameter(WIDTH, width.toString())
+                .apply { version?.let { appendQueryParameter(VERSION, it) } }
                 .build()
+        }
     }
 }

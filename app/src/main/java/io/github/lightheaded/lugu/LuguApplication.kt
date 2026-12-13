@@ -11,25 +11,29 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.addLastModifiedToFileCacheKey
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
 import io.github.lightheaded.lugu.core.download.CoverStore
+import io.github.lightheaded.lugu.core.download.CoverVersions
 import io.github.lightheaded.lugu.core.download.DownloadEngine
 import io.github.lightheaded.lugu.core.download.DownloadRepository
+import io.github.lightheaded.lugu.core.download.DownloadScheduler
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.CrashReportingPrefs
-import io.github.lightheaded.lugu.core.download.DownloadScheduler
+import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.core.sync.Realtime
 import io.github.lightheaded.lugu.core.sync.RealtimeSync
 import io.github.lightheaded.lugu.core.sync.SyncScheduler
-import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.playback.CompanionDevices
 import io.github.lightheaded.lugu.playback.PlaybackConnection
 import io.github.lightheaded.lugu.playback.PlaybackStateHolder
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -46,6 +50,8 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
     @Inject lateinit var downloadRepository: DownloadRepository
 
     @Inject lateinit var coverStore: CoverStore
+
+    @Inject lateinit var coverVersions: CoverVersions
 
     @Inject lateinit var authRepository: AuthRepository
 
@@ -111,6 +117,17 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
             // Cover files whose downloads no longer exist — the leftovers of a sign-out, or
             // of anything that removed rows without going through the repository.
             runCatching { downloadRepository.sweepCovers() }
+        }
+
+        // A cover that changed on the server replaces the stored cover of a download. The
+        // versions change when a sync writes the mirror, a page at a time, so the check waits
+        // for the writes to settle. A failed fetch keeps the old cover and is tried again at
+        // the next change, or at the next launch.
+        scope.launch {
+            @OptIn(FlowPreview::class)
+            coverVersions.versions
+                .debounce(COVER_CHECK_DELAY_MS)
+                .collect { runCatching { coverStore.refreshStale(it) } }
         }
 
         // Turning the setting off has to stop the reporting there and then, not at the
@@ -186,7 +203,7 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(DownloadedCoverInterceptor(coverStore))
+                add(DownloadedCoverInterceptor(coverStore, coverVersions))
                 add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
             }
             .diskCache {
@@ -196,8 +213,14 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
                     .build()
             }
             .crossfade(true)
+            // A stored cover that a newer one replaced keeps its path. Its time is what
+            // tells the memory cache that it is a new picture. Coil 3 leaves this off.
+            .addLastModifiedToFileCacheKey(true)
             .build()
 }
+
+/** How long the mirror must be quiet before the stored covers are checked. */
+private const val COVER_CHECK_DELAY_MS = 3_000L
 
 /**
  * Whether any activity is started, which is this app's definition of "on screen".
