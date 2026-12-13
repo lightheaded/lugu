@@ -26,7 +26,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CollectionEntity::class,
         CollectionItemEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class LuguDatabase : RoomDatabase() {
@@ -366,6 +366,25 @@ abstract class LuguDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 8 adds the download queue: a position for each download row.
+         *
+         * A row that exists already gets its request time as its position. Thus the queue
+         * keeps the order in which the rows were asked for, and a new row, which gets the
+         * highest position plus one, goes after all of them. The two new states (waiting and
+         * paused) are only new values in the `state` column, which needs no change.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!db.hasColumn("download", "queuePosition")) {
+                    db.execSQL(
+                        "ALTER TABLE `download` ADD COLUMN `queuePosition` INTEGER NOT NULL DEFAULT 0",
+                    )
+                    db.execSQL("UPDATE `download` SET `queuePosition` = `requestedAtMs`")
+                }
+            }
+        }
+
         fun build(context: Context): LuguDatabase =
             Room.databaseBuilder(context.applicationContext, LuguDatabase::class.java, NAME)
                 .addMigrations(
@@ -375,6 +394,7 @@ abstract class LuguDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
                 )
                 .build()
     }

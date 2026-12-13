@@ -154,6 +154,9 @@ class MigrationTest {
     fun `migration 2 to 3 matches the schema Room generates`() {
         val migrated = databaseAtVersion(2)
         LuguDatabase.MIGRATION_2_3.migrate(migrated)
+        // The comparison is with the schema of today, and version 8 added a column to the
+        // download table. That migration runs too, so this test checks only 2 to 3.
+        LuguDatabase.MIGRATION_7_8.migrate(migrated)
 
         val tables = listOf("download", "library_item_fts", "library_item")
         val migratedColumns = tables.associateWith { columnsOf(migrated, it) }
@@ -452,6 +455,64 @@ class MigrationTest {
             // and no push is claimed.
             listOf("li_1", 1234.5, 0, 1, 1700000000000L, 0L, NOTHING_PUSHED_SEC, 0),
             listOf("li_2", 60.0, 1, 0, 1700000000001L, 0L, NOTHING_PUSHED_SEC, 0),
+        ).inOrder()
+        db.close()
+    }
+
+    @Test
+    fun `migration 7 to 8 matches the schema Room generates`() {
+        val migrated = databaseAtVersion(7)
+        LuguDatabase.MIGRATION_7_8.migrate(migrated)
+
+        val migratedColumns = columnsOf(migrated, "download")
+        val migratedIndexes = indexesOf(migrated, "download").sorted()
+        migrated.close()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(context, LuguDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        room.openHelper.writableDatabase.let { db ->
+            assertThat(migratedColumns).isEqualTo(columnsOf(db, "download"))
+            assertThat(migratedIndexes).isEqualTo(indexesOf(db, "download").sorted())
+        }
+        room.close()
+    }
+
+    /**
+     * The downloads that exist at the upgrade keep the order in which they were asked for.
+     *
+     * The queue starts the lowest position first, so a position of 0 for every old row
+     * would give a tie that only the request time could break, and a new row would go
+     * ahead of every old one. The request time as the position avoids both.
+     */
+    @Test
+    fun `migration 7 to 8 queues the existing downloads in the order they were asked for`() {
+        val db = databaseAtVersion(7)
+        db.execSQL(
+            """
+            INSERT INTO download (serverId, userId, libraryItemId, episodeKey, title, author,
+                mediaType, state, tracksJson, durationSec, bytesTotal, bytesDownloaded, percent,
+                requestedAtMs, completedAtMs, error)
+            VALUES ('s', 'u', 'li_1', '', 'Lighthouse Wakes', NULL, 'BOOK', 'queued', '{}', 60.0,
+                100, 0, 0.0, 1700000000002, 0, NULL),
+            ('s', 'u', 'li_2', '', 'Lighthouse Falls', NULL, 'BOOK', 'downloading', '{}', 60.0,
+                100, 50, 0.5, 1700000000001, 0, NULL)
+            """.trimIndent(),
+        )
+
+        LuguDatabase.MIGRATION_7_8.migrate(db)
+        LuguDatabase.MIGRATION_7_8.migrate(db)
+
+        val rows = db.query("SELECT libraryItemId, queuePosition, state FROM download ORDER BY queuePosition")
+            .use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(listOf(cursor.getString(0), cursor.getLong(1), cursor.getString(2)))
+                }
+            }
+        assertThat(rows).containsExactly(
+            listOf("li_2", 1700000000001L, "downloading"),
+            listOf("li_1", 1700000000002L, "queued"),
         ).inOrder()
         db.close()
     }

@@ -141,11 +141,75 @@ class DownloadDaoTest {
         assertThat(dao.pendingDelete()).isEmpty()
     }
 
+    /** A waiting row has no file in Media3, and a paused one reads as stopped: the fold must see neither. */
+    @Test
+    fun `unfinished leaves out the rows that only the queue owns`() = runTest {
+        dao.upsert(download("a", DownloadState.QUEUED))
+        dao.upsert(download("b", DownloadState.WAITING))
+        dao.upsert(download("c", DownloadState.PAUSED))
+
+        assertThat(dao.unfinished().map { it.libraryItemId }).containsExactly("a")
+    }
+
+    @Test
+    fun `the queue runs the rows Media3 holds first, then the rest in their order`() = runTest {
+        dao.upsert(download("late", DownloadState.WAITING, position = 3))
+        dao.upsert(download("early", DownloadState.WAITING, position = 1))
+        dao.upsert(download("running", DownloadState.DOWNLOADING, position = 2))
+        dao.upsert(download("paused", DownloadState.PAUSED, position = 0))
+        dao.upsert(download("done", DownloadState.COMPLETED, position = 0))
+        dao.upsert(download("gone", DownloadState.PENDING_DELETE, position = 0))
+
+        assertThat(dao.observeQueue(serverId, userId).first().map { it.libraryItemId })
+            .containsExactly("running", "paused", "early", "late").inOrder()
+        assertThat(dao.queue().map { it.libraryItemId })
+            .containsExactly("paused", "early", "running", "late").inOrder()
+    }
+
+    @Test
+    fun `a new row goes after every position on the device`() = runTest {
+        assertThat(dao.nextQueuePosition()).isEqualTo(0)
+        dao.upsert(download("a", DownloadState.COMPLETED, position = 7))
+        dao.upsert(download("b", DownloadState.WAITING, position = 4))
+
+        assertThat(dao.nextQueuePosition()).isEqualTo(8)
+    }
+
+    @Test
+    fun `a manifest that arrives later keeps the row in its place`() = runTest {
+        dao.upsert(download("a", DownloadState.WAITING, position = 5).copy(tracksJson = ""))
+        assertThat(dao.get(serverId, userId, "a", "")!!.hasManifest).isFalse()
+
+        dao.attachManifest(serverId, userId, "a", "", """{"tracks":[]}""", "Lighthouse Wakes", "James T. R. Corven", "BOOK", 60.0, 1_000)
+
+        val row = dao.get(serverId, userId, "a", "")!!
+        assertThat(row.hasManifest).isTrue()
+        assertThat(row.title).isEqualTo("Lighthouse Wakes")
+        assertThat(row.queuePosition).isEqualTo(5)
+        assertThat(row.state).isEqualTo(DownloadState.WAITING)
+    }
+
+    @Test
+    fun `new positions land together`() = runTest {
+        dao.upsert(download("a", DownloadState.WAITING, position = 1))
+        dao.upsert(download("b", DownloadState.WAITING, position = 2))
+
+        dao.setQueuePositions(
+            listOf(
+                dao.get(serverId, userId, "a", "")!!.copy(queuePosition = 2),
+                dao.get(serverId, userId, "b", "")!!.copy(queuePosition = 1),
+            ),
+        )
+
+        assertThat(dao.queue().map { it.libraryItemId }).containsExactly("b", "a").inOrder()
+    }
+
     private fun download(
         itemId: String,
         state: String,
         episodeKey: String = "",
         bytesDownloaded: Long = 0,
+        position: Long = 0,
     ) = DownloadEntity(
         serverId = serverId,
         userId = userId,
@@ -163,5 +227,6 @@ class DownloadDaoTest {
         requestedAtMs = 0,
         completedAtMs = 0,
         error = null,
+        queuePosition = position,
     )
 }

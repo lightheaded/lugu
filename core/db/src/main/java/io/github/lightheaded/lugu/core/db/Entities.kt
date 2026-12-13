@@ -1,5 +1,6 @@
 package io.github.lightheaded.lugu.core.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Fts4
 import androidx.room.Index
@@ -411,9 +412,40 @@ data class DownloadEntity(
     val requestedAtMs: Long,
     val completedAtMs: Long,
     val error: String?,
-)
+    /**
+     * The place of this row in the download queue. A lower number starts first.
+     *
+     * Only the order of the numbers has a meaning, not their values: rows from before the
+     * queue existed carry their request time, and new rows go after the highest number on
+     * the device. The queue is one queue for the device, because Media3 downloads for the
+     * device and not for an account.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val queuePosition: Long = 0,
+) {
+    /** False for a row that was queued with no network: its manifest comes when the server answers. */
+    val hasManifest: Boolean get() = tracksJson.isNotEmpty()
+}
 
 object DownloadState {
+    /**
+     * In lugu's own queue, and not yet given to Media3.
+     *
+     * Media3 has no way to change the order of what it holds, so lugu gives it one item at a
+     * time, in [DownloadEntity.queuePosition] order. A waiting row with no manifest was
+     * queued with no network, and gets its manifest before it starts.
+     */
+    const val WAITING = "waiting"
+
+    /**
+     * Stopped by the listener. Its bytes stay on disk, and resume continues from them.
+     *
+     * The engine's fold must never see this row: Media3 reports a paused file as stopped,
+     * which the fold reads as the storage cap.
+     */
+    const val PAUSED = "paused"
+
+    /** Given to Media3, which waits for its turn, for the network or for power. */
     const val QUEUED = "queued"
     const val DOWNLOADING = "downloading"
     const val COMPLETED = "completed"

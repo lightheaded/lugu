@@ -1120,8 +1120,91 @@ interface DownloadDao {
     // Also excludes pending-delete: those files are already complete and the engine
     // must never touch them again before the delete is finalised. See
     // [io.github.lightheaded.lugu.core.db.DownloadState.PENDING_DELETE].
-    @Query("SELECT * FROM download WHERE state != 'completed' AND state != 'pending_delete'")
+    //
+    // Waiting and paused rows are excluded too. Media3 holds no file of a waiting row, and
+    // reports the files of a paused row as stopped, so a fold of either would turn the row
+    // into a failure.
+    @Query(
+        """
+        SELECT * FROM download
+        WHERE state NOT IN ('completed', 'pending_delete', 'waiting', 'paused')
+        """,
+    )
     suspend fun unfinished(): List<DownloadEntity>
+
+    /**
+     * The download queue of one account: everything not complete, in the order it starts.
+     *
+     * The rows that Media3 holds come first, because they already run. A separate query from
+     * [observeAll], whose newest-first order the Downloads list uses as its "recently added"
+     * rank.
+     */
+    @Query(
+        """
+        SELECT * FROM download
+        WHERE serverId = :serverId AND userId = :userId
+          AND state NOT IN ('completed', 'pending_delete')
+        ORDER BY CASE WHEN state IN ('downloading', 'queued') THEN 0 ELSE 1 END,
+                 queuePosition, requestedAtMs
+        """,
+    )
+    fun observeQueue(serverId: String, userId: String): Flow<List<DownloadEntity>>
+
+    /** The queue of the whole device, in the order it starts. What the queue pump reads. */
+    @Query(
+        """
+        SELECT * FROM download
+        WHERE state NOT IN ('completed', 'pending_delete')
+        ORDER BY queuePosition, requestedAtMs
+        """,
+    )
+    suspend fun queue(): List<DownloadEntity>
+
+    /** The position after every row on the device, so a new row goes to the end of the queue. */
+    @Query("SELECT COALESCE(MAX(queuePosition), -1) + 1 FROM download")
+    suspend fun nextQueuePosition(): Long
+
+    @Query(
+        """
+        UPDATE download SET queuePosition = :position
+        WHERE serverId = :serverId AND userId = :userId
+          AND libraryItemId = :itemId AND episodeKey = :episodeKey
+        """,
+    )
+    suspend fun setQueuePosition(serverId: String, userId: String, itemId: String, episodeKey: String, position: Long)
+
+    /** Writes new positions for several rows in one transaction, so no reader sees half a move. */
+    @Transaction
+    suspend fun setQueuePositions(rows: List<DownloadEntity>) {
+        rows.forEach { setQueuePosition(it.serverId, it.userId, it.libraryItemId, it.episodeKey, it.queuePosition) }
+    }
+
+    /**
+     * Gives a row that was queued with no network the manifest that the server sent later.
+     *
+     * The queue position and the request time stay. An upsert of a new row would reset them,
+     * and the row would jump to the end of the queue.
+     */
+    @Query(
+        """
+        UPDATE download SET tracksJson = :tracksJson, title = :title, author = :author,
+                            mediaType = :mediaType, durationSec = :durationSec, bytesTotal = :bytesTotal
+        WHERE serverId = :serverId AND userId = :userId
+          AND libraryItemId = :itemId AND episodeKey = :episodeKey
+        """,
+    )
+    suspend fun attachManifest(
+        serverId: String,
+        userId: String,
+        itemId: String,
+        episodeKey: String,
+        tracksJson: String,
+        title: String,
+        author: String?,
+        mediaType: String,
+        durationSec: Double,
+        bytesTotal: Long,
+    )
 
     @Query(
         """
