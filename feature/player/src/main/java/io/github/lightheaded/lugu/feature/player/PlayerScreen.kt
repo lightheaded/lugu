@@ -47,6 +47,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -62,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,6 +130,9 @@ fun PlayerScreen(
     // The item that was asked for, not the one the player still holds while it loads.
     val header = playerHeader(nowPlaying, starting, startingDetails)
     val series by viewModel.seriesLine.collectAsStateWithLifecycle()
+    val details by viewModel.details.collectAsStateWithLifecycle()
+    // Kept over a rotation, so turning the phone does not swap the details back for the cover.
+    var showDetails by rememberSaveable { mutableStateOf(false) }
     val rewindNotice by viewModel.rewindNotice.collectAsStateWithLifecycle()
     val continuation by viewModel.continuation.collectAsStateWithLifecycle()
     val sleep by viewModel.sleepTimer.collectAsStateWithLifecycle()
@@ -346,6 +353,18 @@ fun PlayerScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
+                // In the bar and not in the content, so the status strip that is drawn over
+                // the top of the content never covers it, and it takes no height from the
+                // cover in either layout.
+                actions = {
+                    if (header.titleLink != null) {
+                        CoverDetailsToggle(
+                            showDetails = showDetails,
+                            onChange = { showDetails = it },
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
+                },
             )
         },
     ) { padding ->
@@ -357,6 +376,8 @@ fun PlayerScreen(
                     padding = padding,
                     header = header,
                     series = series,
+                    details = details.takeIf { showDetails },
+                    showDetails = showDetails && header.titleLink != null,
                     state = state,
                     settings = settings,
                     sleep = sleep,
@@ -382,6 +403,8 @@ fun PlayerScreen(
                     padding = padding,
                     header = header,
                     series = series,
+                    details = details.takeIf { showDetails },
+                    showDetails = showDetails && header.titleLink != null,
                     state = state,
                     settings = settings,
                     sleep = sleep,
@@ -437,6 +460,8 @@ private fun PortraitPlayerContent(
     padding: PaddingValues,
     header: PlayerHeader,
     series: SeriesLine?,
+    details: PlayerDetails?,
+    showDetails: Boolean,
     state: PlayerUiState,
     settings: PlayerSettings,
     sleep: SleepTimerState,
@@ -462,18 +487,19 @@ private fun PortraitPlayerContent(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(16.dp))
-        CoverArt(
-            coverUrl = header.coverUrl,
-            title = header.title,
-            link = header.titleLink,
-            onOpen = { header.titleLink?.let(onOpenLink) },
+        CoverOrDetails(
+            header = header,
+            details = details,
+            showDetails = showDetails,
+            onOpenLink = onOpenLink,
             /*
              * The cover is the one thing here that can give up space, so it does: it is
              * measured last, from the height the rest leaves, and stays square. On a
              * normal phone that height is more than 80% of the width, so the cover is the
              * same size as before. On a small phone or at a large font it shrinks, and
              * the transport stays on screen. wrapContentWidth turns the fixed 80% into a
-             * ceiling, so the square can be narrower than that.
+             * ceiling, so the square can be narrower than that. The details view takes
+             * the same square, so a swap moves nothing under it.
              */
             modifier = Modifier
                 .weight(1f, fill = false)
@@ -588,6 +614,8 @@ private fun LandscapePlayerContent(
     padding: PaddingValues,
     header: PlayerHeader,
     series: SeriesLine?,
+    details: PlayerDetails?,
+    showDetails: Boolean,
     state: PlayerUiState,
     settings: PlayerSettings,
     sleep: SleepTimerState,
@@ -617,11 +645,11 @@ private fun LandscapePlayerContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            CoverArt(
-                coverUrl = header.coverUrl,
-                title = header.title,
-                link = header.titleLink,
-                onOpen = { header.titleLink?.let(onOpenLink) },
+            CoverOrDetails(
+                header = header,
+                details = details,
+                showDetails = showDetails,
+                onOpenLink = onOpenLink,
                 // Bounded by the row's height rather than by width, because width is the
                 // scarce dimension in landscape and height is what a phone on its side
                 // still has plenty of.
@@ -700,6 +728,59 @@ private fun LandscapePlayerContent(
                 onBookmarks = onBookmarks,
                 onHistory = onHistory,
                 onOpenQueue = onOpenQueue,
+            )
+        }
+    }
+}
+
+/**
+ * The cover, or in its place the details view. One box with the cover's size, so the swap
+ * changes what is in the square and nothing around it.
+ */
+@Composable
+private fun CoverOrDetails(
+    header: PlayerHeader,
+    details: PlayerDetails?,
+    showDetails: Boolean,
+    onOpenLink: (PlayerLink) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier) {
+        if (showDetails) {
+            PlayerDetailsPane(details = details, onOpenLink = onOpenLink, modifier = Modifier.fillMaxSize())
+        } else {
+            CoverArt(
+                coverUrl = header.coverUrl,
+                title = header.title,
+                link = header.titleLink,
+                onOpen = { header.titleLink?.let(onOpenLink) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+/**
+ * "Cover" and "Details": which of the two the square at the top of the player shows.
+ *
+ * Two labelled segments rather than an icon, so it says what it does, and so the one that is
+ * on shows as on.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CoverDetailsToggle(
+    showDetails: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SingleChoiceSegmentedButtonRow(modifier) {
+        listOf("Cover" to false, "Details" to true).forEachIndexed { index, (label, value) ->
+            SegmentedButton(
+                selected = showDetails == value,
+                onClick = { onChange(value) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
+                icon = {},
+                label = { Text(label, maxLines = 1) },
             )
         }
     }

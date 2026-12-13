@@ -28,6 +28,7 @@ import io.github.lightheaded.lugu.core.model.Library
 import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
+import io.github.lightheaded.lugu.core.model.ItemFacts
 import io.github.lightheaded.lugu.core.model.SeriesPosition
 import io.github.lightheaded.lugu.core.model.SeriesRef
 import java.util.concurrent.ConcurrentHashMap
@@ -211,6 +212,13 @@ class LibraryRepository @Inject constructor(
         seriesDao.observeForItem(account.serverId, account.userId, itemId).map { rows ->
             rows.map { SeriesRef(id = it.seriesId, name = it.seriesName, sequence = it.sequence) }
         }
+
+    /**
+     * The year, the publisher and the genres of an item, from the payload the mirror keeps.
+     * See [ItemFacts]. Read from Room, so it is there with no signal.
+     */
+    fun observeItemFacts(account: ActiveAccount, itemId: String): Flow<ItemFacts> =
+        itemDao.observeById(account.serverId, account.userId, itemId).map { itemFactsOf(it?.rawJson) }
 
     /**
      * Every series this book belongs to, as [observeSeriesFor] lists them, each with how many
@@ -962,3 +970,18 @@ internal fun EpisodeEntity.toDomain(): PodcastEpisode = PodcastEpisode(
     durationSec = durationSec,
     index = position,
 )
+
+/**
+ * The [ItemFacts] in a stored server payload. A payload that is missing or does not parse
+ * gives no facts rather than an error: the facts are extra, and the view works without them.
+ */
+internal fun itemFactsOf(rawJson: String?): ItemFacts {
+    if (rawJson.isNullOrBlank()) return ItemFacts.NONE
+    val metadata = runCatching { AbsJson.decodeFromString(LibraryItemDto.serializer(), rawJson) }
+        .getOrNull()?.media?.metadata ?: return ItemFacts.NONE
+    return ItemFacts(
+        publishedYear = metadata.publishedYear?.trim()?.takeIf { it.isNotEmpty() },
+        publisher = metadata.publisher?.trim()?.takeIf { it.isNotEmpty() },
+        genres = metadata.genres.map(String::trim).filter(String::isNotEmpty),
+    )
+}

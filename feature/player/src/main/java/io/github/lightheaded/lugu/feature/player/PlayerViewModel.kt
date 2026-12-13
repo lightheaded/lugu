@@ -163,6 +163,36 @@ class PlayerViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /**
+     * What the details view shows for the item on screen, from Room. Null until Room has
+     * answered, and while nothing is on screen. See [playerDetails].
+     */
+    val details: StateFlow<PlayerDetails?> = combine(account, shownItem) { active, shown -> active to shown }
+        .distinctUntilChanged()
+        .flatMapLatest { (active, shown) ->
+            if (active == null || shown == null) {
+                flowOf(null)
+            } else {
+                val episodeId = shown.episodeId
+                val episode: Flow<PodcastEpisode?> = if (episodeId == null) {
+                    flowOf(null)
+                } else {
+                    libraryRepository.observeEpisodes(active, shown.itemId)
+                        .map { list -> list.firstOrNull { it.id == episodeId } }
+                }
+                combine(
+                    libraryRepository.observeItem(active, shown.itemId),
+                    libraryRepository.observeItemFacts(active, shown.itemId),
+                    episode,
+                    seriesLine,
+                ) { item, facts, row, series -> playerDetails(item, facts, row, episodeId, series) }
+            }
+        }
+        // Reading the HTML of a long description is real work, and none of it needs the main thread.
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     private fun observeStartingDetails(active: ActiveAccount, request: StartingItem): Flow<StartingDetails> {
         val itemId = request.libraryItemId
         val episodeId = request.episodeId

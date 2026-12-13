@@ -1,7 +1,10 @@
 package io.github.lightheaded.lugu.feature.player
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,6 +48,43 @@ class PlayerHeaderScreenshotTest {
     @Test
     fun `the series line reads correctly in the dark`() {
         capture("player_series_dark", dark = true) { Header() }
+    }
+
+    @Test
+    fun `the details view shows the facts and the description in the cover's square`() {
+        capture("player_details_light", dark = false) { Details() }
+    }
+
+    @Test
+    fun `the details view reads correctly in the dark`() {
+        capture("player_details_dark", dark = true) { Details() }
+    }
+
+    @Composable
+    private fun Details() {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+        ) {
+            CoverDetailsToggle(showDetails = true, onChange = {})
+            Spacer(Modifier.height(16.dp))
+            PlayerDetailsPane(
+                details = PlayerDetails(
+                    facts = listOf(
+                        DetailFact("Read by", "Jefferson Vale"),
+                        DetailFact("Series", "The Breakwater · Book 2 of 3"),
+                        DetailFact("Year", "2019"),
+                        DetailFact("Genres", "Mystery, Sea stories"),
+                        DetailFact("Length", "10 h"),
+                    ),
+                    description = "The keeper of the lighthouse comes back to the coast after twenty years, " +
+                        "and finds that the light has been kept burning by somebody else.",
+                    pageLink = PlayerLink.Item("li_falls"),
+                ),
+                onOpenLink = {},
+                modifier = Modifier.fillMaxWidth(0.8f).aspectRatio(1f),
+            )
+        }
     }
 
     @Composable
