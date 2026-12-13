@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lightheaded.lugu.core.model.EpisodeSort
+import io.github.lightheaded.lugu.core.model.GroupSort
 import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.MediaType
@@ -108,7 +109,30 @@ data class LibrarySettings(
      */
     val downloadSort: ItemSort = ItemSort.ADDED,
     val downloadFilter: ListFilter = ListFilter.ALL,
+    /**
+     * The ordering and the filter of the pages of one author, one series and one narrator.
+     *
+     * One pair for each kind of page, shared by every page of that kind: somebody who reads
+     * an author's books by length wants the next author's books by length too, and does not
+     * want a series page to change because of it. A kind with nothing stored reads
+     * [defaultGroupSort].
+     */
+    val groupSorts: Map<BrowseKind, ItemSort> = emptyMap(),
+    val groupFilters: Map<BrowseKind, ListFilter> = emptyMap(),
+    /** The ordering of the list of all authors, all series or all narrators. */
+    val groupListSorts: Map<BrowseKind, GroupSort> = emptyMap(),
+    /** One collection's ordering. The collection's own order until somebody picks another. */
+    val collectionSort: ItemSort = ItemSort.ARRANGED,
+    val collectionFilter: ListFilter = ListFilter.ALL,
+    /** The ordering of the list of collections. */
+    val collectionListSort: GroupSort = GroupSort.NAME,
 ) {
+    fun groupSort(kind: BrowseKind): ItemSort = groupSorts[kind] ?: defaultGroupSort(kind)
+
+    fun groupFilter(kind: BrowseKind): ListFilter = groupFilters[kind] ?: ListFilter.ALL
+
+    fun groupListSort(kind: BrowseKind): GroupSort = groupListSorts[kind] ?: GroupSort.NAME
+
     fun isVisible(mediaType: MediaType): Boolean = mediaType !in hiddenMediaTypes
 
     /**
@@ -124,6 +148,19 @@ data class LibrarySettings(
         val known = shelfOrder.withIndex().associate { (index, name) -> name to index }
         return visible.sortedBy { known[nameOf(it)] ?: (shelfOrder.size + declared.indexOf(it)) }
     }
+}
+
+/**
+ * What a page of one author, series or narrator is in before somebody picks an order.
+ *
+ * Series order on all three. On a series page it is the reading order, which is the reason
+ * the page exists. On an author's page it keeps each series together and in sequence, and
+ * puts the books in no series after them by title. A publication year would be the other
+ * candidate, and lugu does not keep one. A narrator's page is the same kind of shelf as an
+ * author's, so it starts the same way.
+ */
+fun defaultGroupSort(kind: BrowseKind): ItemSort = when (kind) {
+    BrowseKind.AUTHORS, BrowseKind.SERIES, BrowseKind.NARRATORS -> ItemSort.SERIES
 }
 
 /**
@@ -223,6 +260,30 @@ class LibraryPrefs @Inject constructor(
         store.edit { it[DOWNLOAD_FILTER] = filter.id }
     }
 
+    suspend fun setGroupSort(kind: BrowseKind, sort: ItemSort) {
+        store.edit { it[groupSortKey(kind)] = sort.id }
+    }
+
+    suspend fun setGroupFilter(kind: BrowseKind, filter: ListFilter) {
+        store.edit { it[groupFilterKey(kind)] = filter.id }
+    }
+
+    suspend fun setGroupListSort(kind: BrowseKind, sort: GroupSort) {
+        store.edit { it[groupListSortKey(kind)] = sort.id }
+    }
+
+    suspend fun setCollectionSort(sort: ItemSort) {
+        store.edit { it[COLLECTION_SORT] = sort.id }
+    }
+
+    suspend fun setCollectionFilter(filter: ListFilter) {
+        store.edit { it[COLLECTION_FILTER] = filter.id }
+    }
+
+    suspend fun setCollectionListSort(sort: GroupSort) {
+        store.edit { it[COLLECTION_LIST_SORT] = sort.id }
+    }
+
     private fun Preferences.toSettings(): LibrarySettings = LibrarySettings(
         hiddenMediaTypes = this[HIDDEN_TYPES]?.toMediaTypes() ?: emptySet(),
         selectedLibraryId = this[SELECTED_LIBRARY],
@@ -241,6 +302,20 @@ class LibraryPrefs @Inject constructor(
         // is the library grid's answer and not this screen's.
         downloadSort = this[DOWNLOAD_SORT]?.let { ItemSort.fromId(it) } ?: ItemSort.ADDED,
         downloadFilter = ListFilter.fromId(this[DOWNLOAD_FILTER]),
+        // Only what is stored goes into the maps, so that a kind with nothing stored reads
+        // its own default rather than [ItemSort.fromId]'s, which is the grid's.
+        groupSorts = BrowseKind.entries.mapNotNull { kind ->
+            this[groupSortKey(kind)]?.let { kind to ItemSort.fromId(it, defaultGroupSort(kind)) }
+        }.toMap(),
+        groupFilters = BrowseKind.entries.mapNotNull { kind ->
+            this[groupFilterKey(kind)]?.let { kind to ListFilter.fromId(it) }
+        }.toMap(),
+        groupListSorts = BrowseKind.entries.mapNotNull { kind ->
+            this[groupListSortKey(kind)]?.let { kind to GroupSort.fromId(it) }
+        }.toMap(),
+        collectionSort = ItemSort.fromId(this[COLLECTION_SORT], ItemSort.ARRANGED),
+        collectionFilter = ListFilter.fromId(this[COLLECTION_FILTER]),
+        collectionListSort = GroupSort.fromId(this[COLLECTION_LIST_SORT]),
     )
 
     private fun String.toNames(): List<String> =
@@ -265,5 +340,12 @@ class LibraryPrefs @Inject constructor(
         val ALL_EPISODES_FILTER = stringPreferencesKey("all_episodes_filter")
         val DOWNLOAD_SORT = stringPreferencesKey("download_sort")
         val DOWNLOAD_FILTER = stringPreferencesKey("download_filter")
+        val COLLECTION_SORT = stringPreferencesKey("collection_sort")
+        val COLLECTION_FILTER = stringPreferencesKey("collection_filter")
+        val COLLECTION_LIST_SORT = stringPreferencesKey("collection_list_sort")
+
+        fun groupSortKey(kind: BrowseKind) = stringPreferencesKey("group_sort_${kind.id}")
+        fun groupFilterKey(kind: BrowseKind) = stringPreferencesKey("group_filter_${kind.id}")
+        fun groupListSortKey(kind: BrowseKind) = stringPreferencesKey("group_list_sort_${kind.id}")
     }
 }

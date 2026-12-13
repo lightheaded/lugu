@@ -61,6 +61,7 @@ import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
 import io.github.lightheaded.lugu.core.model.PodcastTrim
 import io.github.lightheaded.lugu.core.model.formatLengthCompact
+import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.sync.EpisodeHit
 import io.github.lightheaded.lugu.core.sync.QueueItem
 import io.github.lightheaded.lugu.core.sync.SearchResults
@@ -207,6 +208,26 @@ class LibraryScreensScreenshotTest {
     @Test
     fun `the queue reads correctly in the dark`() {
         capture("queue_dark", dark = true) { QueuePreview() }
+    }
+
+    @Test
+    fun `an author page offers the list controls over the grid in series order`() {
+        capture("author_page_light", dark = false) { AuthorPagePreview() }
+    }
+
+    @Test
+    fun `an author page reads correctly in the dark`() {
+        capture("author_page_dark", dark = true) { AuthorPagePreview() }
+    }
+
+    @Test
+    fun `a series page numbers its volumes under the list controls`() {
+        capture("series_page_light", dark = false) { SeriesPagePreview() }
+    }
+
+    @Test
+    fun `a series page reads correctly in the dark`() {
+        capture("series_page_dark", dark = true) { SeriesPagePreview() }
     }
 
     private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
@@ -972,5 +993,97 @@ private fun QueueRowPreview(item: QueueItem, position: Int) {
                 modifier = Modifier.padding(end = 8.dp),
             )
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The author and series pages: the real content composable under a copy of the top bar.
+// ---------------------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GroupPageScaffold(title: String, content: @Composable (Modifier) -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = {}) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        },
+    ) { padding -> content(Modifier.fillMaxSize().padding(padding)) }
+}
+
+private val BREAKWATER = listOf(
+    LibraryRow(
+        book("bw_1", "Lighthouse Wakes", "James T. R. Corven", series = "The Breakwater #1", hours = 11.5)
+            .copy(seriesTitle = "The Breakwater", seriesSequence = 1.0),
+        progress(1.0, 11.5 * 3600).copy(isFinished = true),
+    ),
+    LibraryRow(
+        book("bw_2", "Lighthouse Falls", "James T. R. Corven", series = "The Breakwater #2", hours = 12.0)
+            .copy(seriesTitle = "The Breakwater", seriesSequence = 2.0),
+        progress(0.35, 12.0 * 3600),
+    ),
+    LibraryRow(
+        book("bw_3", "The Breakwater Stories", "James T. R. Corven", series = "The Breakwater", hours = 6.0)
+            .copy(seriesTitle = "The Breakwater"),
+        null,
+    ),
+)
+
+private val CORVEN_ROWS = BREAKWATER + LibraryRow(
+    book("cv_9", "Winter Berth", "James T. R. Corven", hours = 9.5),
+    null,
+)
+
+@Composable
+private fun AuthorPagePreview() {
+    val state = BrowseGroupUiState(
+        kind = BrowseKind.AUTHORS,
+        name = "James T. R. Corven",
+        rows = CORVEN_ROWS,
+        total = CORVEN_ROWS.size,
+        sort = ItemSort.SERIES,
+        loaded = true,
+    )
+    GroupPageScaffold(state.name) { modifier ->
+        BrowseGroupContent(
+            state = state,
+            queryText = "",
+            onQueryChange = {},
+            onSortSelected = {},
+            onFilterSelected = {},
+            coverUrlFor = { null },
+            onOpenItem = {},
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun SeriesPagePreview() {
+    val state = BrowseGroupUiState(
+        kind = BrowseKind.SERIES,
+        name = "The Breakwater",
+        rows = BREAKWATER,
+        total = BREAKWATER.size,
+        sort = ItemSort.SERIES,
+        loaded = true,
+    )
+    GroupPageScaffold(state.name) { modifier ->
+        BrowseGroupContent(
+            state = state,
+            queryText = "",
+            onQueryChange = {},
+            onSortSelected = {},
+            onFilterSelected = {},
+            coverUrlFor = { null },
+            onOpenItem = {},
+            modifier = modifier,
+        )
     }
 }

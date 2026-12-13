@@ -323,9 +323,13 @@ internal fun LibraryContent(
                 // chip that claims a different one.
                 // Recently played is offered in both kinds of library: books and episodes
                 // both have progress rows to read the time from.
+                // Series order is offered only in a book library: a podcast is in no series,
+                // so every row would tie. "As arranged" belongs to a list somebody ordered by
+                // hand, and the grid's arrival order is only the database's.
                 sortOptions = ItemSort.entries
-                    .filter { it != ItemSort.SIZE }
+                    .filter { it != ItemSort.SIZE && it != ItemSort.ARRANGED }
                     .filter { it != ItemSort.LATEST_EPISODE || state.isPodcastLibrary }
+                    .filter { it != ItemSort.SERIES || !state.isPodcastLibrary }
                     .map { SortOption(it.id, it.label) },
                 selectedSortId = state.sort.id,
                 onSortSelected = { controls.onSortSelected(ItemSort.fromId(it)) },

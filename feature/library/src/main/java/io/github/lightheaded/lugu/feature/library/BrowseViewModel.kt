@@ -7,9 +7,12 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.lightheaded.lugu.core.db.BrowseGroup
 import io.github.lightheaded.lugu.core.download.DownloadRepository
+import io.github.lightheaded.lugu.core.model.GroupSort
+import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.Library
 import io.github.lightheaded.lugu.core.model.ListControls
 import io.github.lightheaded.lugu.core.model.ListFacts
+import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
@@ -17,7 +20,9 @@ import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
+import io.github.lightheaded.lugu.core.sync.defaultGroupSort
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +31,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class BrowseUiState(
     val kind: BrowseKind = BrowseKind.AUTHORS,
@@ -41,6 +48,7 @@ data class BrowseUiState(
      */
     val totalGroups: Int = 0,
     val query: String = "",
+    val sort: GroupSort = GroupSort.NAME,
     /** What the library holds, so a count can say "12 books" or "12 podcasts" honestly. */
     val mediaType: MediaType = MediaType.BOOK,
     /**
@@ -63,14 +71,20 @@ class BrowseViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
-    libraryPrefs: LibraryPrefs,
+    private val libraryPrefs: LibraryPrefs,
 ) : ViewModel() {
 
     private val kind: BrowseKind = BrowseKind.fromId(savedStateHandle["kind"])
 
-    // Not persisted, unlike the library's own sort and filter: a search is a question
-    // about right now, and a box still holding last week's word looks like a broken list.
+    // Not persisted, unlike the sort: a search is a question about right now, and a box
+    // still holding last week's word looks like a broken list.
     private val query = MutableStateFlow("")
+
+    /**
+     * The search box's own text, straight from the source. [state] is built off the main
+     * thread, and a text field fed from an async copy drops keystrokes.
+     */
+    internal val queryText: StateFlow<String> = query
 
     private val account: StateFlow<ActiveAccount?> =
         authRepository.observeAccount().stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -103,32 +117,55 @@ class BrowseViewModel @Inject constructor(
     }
 
     val state: StateFlow<BrowseUiState> =
-        combine(groups, query, selectedLibrary) { answer, text, library ->
+        combine(groups, query, selectedLibrary, libraryPrefs.settings) { answer, text, library, settings ->
             val all = answer.orEmpty()
+            val sort = settings.groupListSort(kind)
             BrowseUiState(
                 kind = kind,
                 // Sorted here rather than left to the query's alphabetical ordering: a
                 // series called "Riverton 10" belongs after "Riverton 2", and SQLite's
                 // collation cannot know that.
-                groups = all
-                    .filter { ListControls.matches(ListFacts(title = it.name), text) }
-                    .sortedWith { a, b -> ListControls.naturalCompare(a.name, b.name) },
+                groups = ListControls.sortGroups(
+                    all.filter { ListControls.matches(ListFacts(title = it.name), text) },
+                    sort,
+                    name = { it.name },
+                    count = { it.itemCount },
+                ),
                 totalGroups = all.size,
                 query = text,
+                sort = sort,
                 mediaType = library?.mediaType ?: MediaType.BOOK,
                 loaded = answer != null,
             )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BrowseUiState(kind = kind))
+        }
+            // Several hundred names, re-sorted on each keystroke: not the main thread's work.
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BrowseUiState(kind = kind))
 
     fun setQuery(value: String) {
         query.value = value
+    }
+
+    fun setSort(sort: GroupSort) {
+        viewModelScope.launch { libraryPrefs.setGroupListSort(kind, sort) }
     }
 }
 
 data class BrowseGroupUiState(
     val kind: BrowseKind = BrowseKind.AUTHORS,
     val name: String = "",
+    /** Rows after the search, the filter and the sort — exactly what the screen draws. */
     val rows: List<LibraryRow> = emptyList(),
+    /** How many items the page holds before the search and the filter. */
+    val total: Int = 0,
+    val query: String = "",
+    val sort: ItemSort = defaultGroupSort(kind),
+    val filter: ListFilter = ListFilter.ALL,
+    /**
+     * Whether the page holds a book. A podcast author's page holds podcasts only, and a
+     * podcast is in no series, so that page has no series order to offer.
+     */
+    val hasBooks: Boolean = true,
     /** False only until the first emission, so an empty page does not flash "nothing here". */
     val loaded: Boolean = false,
 )
@@ -136,10 +173,9 @@ data class BrowseGroupUiState(
 /**
  * Everything by one author, in one series, or read by one narrator.
  *
- * The order comes from the repository and is not touched here. An author's books arrive
- * grouped by series and then by sequence, and a series arrives in reading order, both of
- * which are the point of the page — re-sorting them by title on the way to the screen
- * would throw away the only ordering that matters.
+ * The page opens in series order (see [defaultGroupSort]), which is the order the
+ * repository already sends. The reader can pick any other order and a filter, and each kind
+ * of page remembers its own choice in [LibraryPrefs].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -149,6 +185,7 @@ class BrowseGroupViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val progressRepository: ProgressRepository,
     private val downloadRepository: DownloadRepository,
+    private val libraryPrefs: LibraryPrefs,
 ) : ViewModel() {
 
     private val kind: BrowseKind = BrowseKind.fromId(savedStateHandle["kind"])
@@ -166,13 +203,23 @@ class BrowseGroupViewModel @Inject constructor(
         Base64.decode(checkNotNull<String>(savedStateHandle["name"]), Base64.URL_SAFE)
             .toString(Charsets.UTF_8)
 
+    // Not persisted, unlike the sort and the filter: a search is a question about right now.
+    private val query = MutableStateFlow("")
+
+    /**
+     * The search box's own text, straight from the source. [state] is built off the main
+     * thread, and a text field fed from an async copy drops keystrokes.
+     */
+    internal val queryText: StateFlow<String> = query
+
     private val account: StateFlow<ActiveAccount?> =
         authRepository.observeAccount().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val state: StateFlow<BrowseGroupUiState> = account
+    /** The page's rows as the repository sends them, in series order. Null until known. */
+    private val mirrored: Flow<GroupRows?> = account
         .flatMapLatest { current ->
             if (current == null) {
-                flowOf(BrowseGroupUiState(kind = kind, name = name))
+                flowOf(null)
             } else {
                 combine(
                     libraryRepository.observeGroupItems(current, kind, name),
@@ -180,21 +227,57 @@ class BrowseGroupViewModel @Inject constructor(
                     downloadRepository.observeAll(current),
                 ) { items, progress, downloads ->
                     val byItem = ItemProgress.byItem(progress)
+                    val lastPlayed = ItemProgress.lastPlayedByItem(progress)
                     val downloaded = ItemProgress.downloadedItemIds(downloads)
-                    BrowseGroupUiState(
-                        kind = kind,
-                        name = name,
+                    GroupRows(
                         rows = items.map { LibraryRow(it, byItem[it.id], isDownloaded = it.id in downloaded) },
-                        loaded = true,
+                        lastPlayed = lastPlayed,
                     )
                 }
             }
         }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5_000),
-            BrowseGroupUiState(kind = kind, name = name),
-        )
+
+    val state: StateFlow<BrowseGroupUiState> =
+        combine(mirrored, query, libraryPrefs.settings) { answer, search, settings ->
+            val all = answer?.rows.orEmpty()
+            val lastPlayed = answer?.lastPlayed.orEmpty()
+            // Before the answer, assume books, so the chip does not flicker to "Title".
+            val hasBooks = answer == null || all.any { it.item.mediaType == MediaType.BOOK }
+            val sort = effectiveGroupSort(settings.groupSort(kind), hasBooks)
+            val filter = settings.groupFilter(kind)
+            BrowseGroupUiState(
+                kind = kind,
+                name = name,
+                rows = shapeItemGroup(all, sort, filter, search) { index, row ->
+                    groupPageFacts(kind, name, index, row, lastPlayed[row.item.id] ?: 0L)
+                },
+                total = all.size,
+                query = search,
+                sort = sort,
+                filter = filter,
+                hasBooks = hasBooks,
+                loaded = answer != null,
+            )
+        }
+            // Every progress write re-shapes the page, so the work stays off the main thread.
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                BrowseGroupUiState(kind = kind, name = name),
+            )
+
+    fun setQuery(value: String) {
+        query.value = value
+    }
+
+    fun setSort(sort: ItemSort) {
+        viewModelScope.launch { libraryPrefs.setGroupSort(kind, sort) }
+    }
+
+    fun setFilter(filter: ListFilter) {
+        viewModelScope.launch { libraryPrefs.setGroupFilter(kind, filter) }
+    }
 
     /** Plain server URLs; the shared OkHttp interceptor attaches auth for Coil. */
     fun coverUrl(itemId: String, width: Int = 400): String? =

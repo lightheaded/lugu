@@ -360,7 +360,12 @@ class LibraryViewModel @Inject constructor(
         // still hold "Latest episode" from the time when one key served both, and a book
         // library has no episodes to sort by.
         val stored = if (isPodcastLibrary) shaping.podcastSort else shaping.bookSort
-        val sort = if (stored == ItemSort.LATEST_EPISODE && !isPodcastLibrary) ItemSort.TITLE else stored
+        val sort = when {
+            stored == ItemSort.LATEST_EPISODE && !isPodcastLibrary -> ItemSort.TITLE
+            stored == ItemSort.SERIES && isPodcastLibrary -> ItemSort.TITLE
+            stored == ItemSort.ARRANGED -> ItemSort.TITLE
+            else -> stored
+        }
         // No library selected yet. That is "unknown" until a library sync has ended with
         // nothing to pick, and only then an empty grid.
         val known = itemList != null || (libs.isEmpty() && extras.librariesChecked)
@@ -772,9 +777,9 @@ class LibraryViewModel @Inject constructor(
  * The author is the secondary field because it is what the grid shows underneath the
  * title, so ordering by it lands where the eye already is.
  */
-private fun LibraryRow.facts(
+internal fun LibraryRow.facts(
     isDownloaded: Boolean,
-    latestEpisodeAtMs: Long,
+    latestEpisodeAtMs: Long = 0L,
     lastPlayedAtMs: Long,
 ): ListFacts = ListFacts(
     title = item.title,
@@ -786,6 +791,8 @@ private fun LibraryRow.facts(
     isFinished = isFinished,
     isDownloaded = isDownloaded,
     lastPlayedAtMs = lastPlayedAtMs,
+    series = item.seriesTitle,
+    seriesSequence = item.seriesSequence,
 )
 
 /**

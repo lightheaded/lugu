@@ -1,30 +1,22 @@
 package io.github.lightheaded.lugu.feature.library
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -37,6 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lightheaded.lugu.core.ui.Status
+import io.github.lightheaded.lugu.core.model.GroupSort
+import io.github.lightheaded.lugu.core.model.ItemSort
+import io.github.lightheaded.lugu.core.model.ListFilter
+import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.ui.StatusStrip
 
 /**
@@ -59,6 +55,7 @@ fun CollectionsScreen(
     viewModel: CollectionsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val queryText by viewModel.queryText.collectAsStateWithLifecycle()
 
     Scaffold(
         modifier = modifier,
@@ -90,86 +87,90 @@ fun CollectionsScreen(
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize()) {
-            CollectionsList(
-                state = state,
-                onQueryChange = viewModel::setQuery,
-                onOpenCollection = onOpenCollection,
-                modifier = Modifier.fillMaxSize().padding(padding),
-            )
-
-            // Overlaid rather than placed in the column, so that a refresh starting and a
-            // failure appearing do not shift the list underneath. The error used to be a
-            // line of red text between the search box and the first row, which pushed every
-            // collection down the moment the server could not be reached.
-            StatusStrip(
-                status = state.error?.let { Status.Problem(it) }
-                    ?: Status.Working("Refreshing collections").takeIf { state.isSyncing },
-                onDismiss = viewModel::dismissError,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = padding.calculateTopPadding()),
-            )
-        }
+        CollectionsList(
+            state = state,
+            queryText = queryText,
+            onQueryChange = viewModel::setQuery,
+            onSortSelected = viewModel::setSort,
+            onOpenCollection = onOpenCollection,
+            status = state.error?.let { Status.Problem(it) }
+                ?: Status.Working("Refreshing collections").takeIf { state.isSyncing },
+            onDismissStatus = viewModel::dismissError,
+            modifier = Modifier.fillMaxSize().padding(padding),
+        )
     }
 }
 
 @Composable
 private fun CollectionsList(
     state: CollectionsUiState,
+    queryText: String,
     onQueryChange: (String) -> Unit,
+    onSortSelected: (GroupSort) -> Unit,
     onOpenCollection: (String) -> Unit,
+    status: Status?,
+    onDismissStatus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
         // The box is offered only once the list is long enough to need it, which is the
         // opposite of the author page: there are hundreds of authors and rarely more
-        // than a few collections.
-        if (searchEarnsItsPlace(state.total)) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = onQueryChange,
-                label = { Text("Search collections", maxLines = 1) },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        // than a few collections. The sort chip shows whenever there are two to order.
+        // A collection has no filter: the filters ask about the listening state of one
+        // book, and a collection holds many. They are on the collection's own page.
+        if (state.total > 1 || queryText.isNotEmpty()) {
+            ListControlsBar(
+                query = queryText,
+                onQueryChange = onQueryChange,
+                searchPlaceholder = "Search collections",
+                sortOptions = groupListSortOptions(MediaType.BOOK),
+                selectedSortId = state.sort.id,
+                onSortSelected = { onSortSelected(GroupSort.fromId(it)) },
+                filters = emptyList(),
+                selectedFilter = ListFilter.ALL,
+                onFilterSelected = {},
+                showSearch = searchEarnsItsPlace(state.total) || queryText.isNotEmpty(),
             )
         }
 
-        if (state.collections.isEmpty()) {
-            Box(
-                Modifier.fillMaxSize().padding(32.dp),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                Text(
-                    emptyCollectionsLine(state.total, state.query),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        // The status line covers the list only, not the controls above it: a strip that
+        // shows a failure is clickable, and over the search box it would take its touches.
+        // Overlaid rather than placed in the column, so that a refresh starting and a
+        // failure appearing do not shift the list underneath.
+        Box(Modifier.fillMaxSize()) {
+            if (state.collections.isEmpty()) {
+                Box(
+                    Modifier.fillMaxSize().padding(32.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Text(
+                        emptyCollectionsLine(state.total, state.query),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 32.dp),
+                ) {
+                    items(state.collections, key = { it.id }) { collection ->
+                        ListItem(
+                            headlineContent = {
+                                Text(collection.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            },
+                            supportingContent = { Text(collectionCountLine(collection.itemCount)) },
+                            modifier = Modifier.clickable { onOpenCollection(collection.id) },
+                        )
+                    }
+                }
             }
-            return@Column
-        }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 32.dp),
-        ) {
-            items(state.collections, key = { it.id }) { collection ->
-                ListItem(
-                    headlineContent = {
-                        Text(collection.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    },
-                    supportingContent = { Text(collectionCountLine(collection.itemCount)) },
-                    modifier = Modifier.clickable { onOpenCollection(collection.id) },
-                )
-            }
+            StatusStrip(
+                status = status,
+                onDismiss = onDismissStatus,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
         }
     }
 }
@@ -179,11 +180,11 @@ private fun CollectionsList(
  *
  * The cover is how people recognise a book they own, and a page that looked nothing like
  * the grid it was reached from would have to be learned separately — the same reasoning as
- * the author and series pages, and the same [ItemCard].
+ * the author and series pages, and the same [ItemGroupContent].
  *
- * There is no sort control here, deliberately. Every other list in the app offers one; this
- * one is in the order somebody put it in, and offering to reorder it would suggest the app
- * could save that order back, which it cannot.
+ * It opens in the collection's own order, and the sort chip says so: "Collection order".
+ * The other orders change only the view on this phone. The app cannot save an order back
+ * to the server, so none of them claims to.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,6 +195,7 @@ fun CollectionScreen(
     viewModel: CollectionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val queryText by viewModel.queryText.collectAsStateWithLifecycle()
 
     Scaffold(
         modifier = modifier,
@@ -208,39 +210,46 @@ fun CollectionScreen(
             )
         },
     ) { padding ->
-        if (state.rows.isEmpty()) {
-            Box(
-                Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (state.loaded) {
-                        "Nothing in this collection. Add books from a book's page, or select " +
-                            "them in the Library tab."
-                    } else {
-                        "Loading…"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            return@Scaffold
-        }
-
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 140.dp),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        CollectionContent(
+            state = state,
+            queryText = queryText,
+            onQueryChange = viewModel::setQuery,
+            onSortSelected = viewModel::setSort,
+            onFilterSelected = viewModel::setFilter,
+            coverUrlFor = { viewModel.coverUrl(it) },
+            onOpenItem = onOpenItem,
             modifier = Modifier.fillMaxSize().padding(padding),
-        ) {
-            items(state.rows, key = { it.item.id }) { row ->
-                ItemCard(
-                    row = row,
-                    coverUrl = viewModel.coverUrl(row.item.id),
-                    onClick = { onOpenItem(row.item.id) },
-                )
-            }
-        }
+        )
     }
+}
+
+/** The page under its top bar, from plain state, so that a screenshot test can draw it. */
+@Composable
+internal fun CollectionContent(
+    state: CollectionUiState,
+    queryText: String,
+    onQueryChange: (String) -> Unit,
+    onSortSelected: (ItemSort) -> Unit,
+    onFilterSelected: (ListFilter) -> Unit,
+    coverUrlFor: (String) -> String?,
+    onOpenItem: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ItemGroupContent(
+        rows = state.rows,
+        total = state.total,
+        loaded = state.loaded,
+        queryText = queryText,
+        onQueryChange = onQueryChange,
+        sortOptions = COLLECTION_SORT_OPTIONS,
+        selectedSortId = state.sort.id,
+        onSortSelected = { onSortSelected(ItemSort.fromId(it, ItemSort.ARRANGED)) },
+        filter = state.filter,
+        onFilterSelected = onFilterSelected,
+        nothingThere = "Nothing in this collection. Add books from a book's page, or select " +
+            "them in the Library tab.",
+        coverUrlFor = coverUrlFor,
+        onOpenItem = onOpenItem,
+        modifier = modifier,
+    )
 }

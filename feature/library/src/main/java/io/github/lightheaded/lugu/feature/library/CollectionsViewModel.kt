@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.lightheaded.lugu.core.db.CollectionSummary
 import io.github.lightheaded.lugu.core.download.DownloadRepository
+import io.github.lightheaded.lugu.core.model.GroupSort
+import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListControls
 import io.github.lightheaded.lugu.core.model.ListFacts
+import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.CollectionRepository
@@ -15,6 +18,7 @@ import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -38,6 +43,7 @@ data class CollectionsUiState(
      */
     val total: Int = 0,
     val query: String = "",
+    val sort: GroupSort = GroupSort.NAME,
     val isSyncing: Boolean = false,
     /** Why the list may be out of date; the list itself renders from Room regardless. */
     val error: String? = null,
@@ -56,12 +62,18 @@ data class CollectionsUiState(
 class CollectionsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val collectionRepository: CollectionRepository,
-    libraryPrefs: LibraryPrefs,
+    private val libraryPrefs: LibraryPrefs,
 ) : ViewModel() {
 
-    // Not persisted, unlike the library's own sort and filter: a search is a question about
-    // right now, and a box still holding last week's word looks like a broken list.
+    // Not persisted, unlike the sort: a search is a question about right now, and a box
+    // still holding last week's word looks like a broken list.
     private val query = MutableStateFlow("")
+
+    /**
+     * The search box's own text, straight from the source. [state] is built off the main
+     * thread, and a text field fed from an async copy drops keystrokes.
+     */
+    internal val queryText: StateFlow<String> = query
 
     private val syncing = MutableStateFlow(false)
 
@@ -83,22 +95,38 @@ class CollectionsViewModel @Inject constructor(
             }
 
     val state: StateFlow<CollectionsUiState> =
-        combine(collections, query, syncing, error) { all, text, isSyncing, failure ->
+        combine(
+            collections,
+            query,
+            syncing,
+            error,
+            libraryPrefs.settings.map { it.collectionListSort },
+        ) { all, text, isSyncing, failure, sort ->
             CollectionsUiState(
                 // Sorted here rather than left to SQLite's collation, so that a collection
                 // called "Winter 10" lands after "Winter 2" the way a reader expects.
-                collections = all
-                    .filter { ListControls.matches(ListFacts(title = it.name), text) }
-                    .sortedWith { a, b -> ListControls.naturalCompare(a.name, b.name) },
+                collections = ListControls.sortGroups(
+                    all.filter { ListControls.matches(ListFacts(title = it.name), text) },
+                    sort,
+                    name = { it.name },
+                    count = { it.itemCount },
+                ),
                 total = all.size,
                 query = text,
+                sort = sort,
                 isSyncing = isSyncing,
                 error = failure,
             )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionsUiState())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionsUiState())
 
     fun setQuery(value: String) {
         query.value = value
+    }
+
+    fun setSort(sort: GroupSort) {
+        viewModelScope.launch { libraryPrefs.setCollectionListSort(sort) }
     }
 
     /**
@@ -132,7 +160,13 @@ class CollectionsViewModel @Inject constructor(
 
 data class CollectionUiState(
     val name: String = "",
+    /** Rows after the search, the filter and the sort — exactly what the screen draws. */
     val rows: List<LibraryRow> = emptyList(),
+    /** How many items the collection holds before the search and the filter. */
+    val total: Int = 0,
+    val query: String = "",
+    val sort: ItemSort = ItemSort.ARRANGED,
+    val filter: ListFilter = ListFilter.ALL,
     /** False only until the first emission, so an empty page does not flash "nothing here". */
     val loaded: Boolean = false,
 )
@@ -140,10 +174,9 @@ data class CollectionUiState(
 /**
  * One collection, and the items in it.
  *
- * The order is the collection's own and is never re-sorted on the way to the screen. That
- * order is the whole difference between a collection and a search: somebody arranged this
- * list by hand, and putting it back into alphabetical order would throw away the only thing
- * the page has to say.
+ * The page opens in the collection's own order, which somebody arranged by hand: that order
+ * is the whole difference between a collection and a search. The other orders and the
+ * filters are views of it, kept on the phone. None of them is saved back to the server.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -153,17 +186,28 @@ class CollectionViewModel @Inject constructor(
     private val collectionRepository: CollectionRepository,
     progressRepository: ProgressRepository,
     downloadRepository: DownloadRepository,
+    private val libraryPrefs: LibraryPrefs,
 ) : ViewModel() {
 
     private val collectionId: String = checkNotNull(savedStateHandle["collectionId"])
 
+    // Not persisted, unlike the sort and the filter: a search is a question about right now.
+    private val query = MutableStateFlow("")
+
+    /**
+     * The search box's own text, straight from the source. [state] is built off the main
+     * thread, and a text field fed from an async copy drops keystrokes.
+     */
+    internal val queryText: StateFlow<String> = query
+
     private val account: StateFlow<ActiveAccount?> =
         authRepository.observeAccount().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val state: StateFlow<CollectionUiState> = account
+    /** The collection's name and rows in its own order. Null until the mirror answered. */
+    private val mirrored: Flow<Pair<String, GroupRows>?> = account
         .flatMapLatest { current ->
             if (current == null) {
-                flowOf(CollectionUiState())
+                flowOf(null)
             } else {
                 combine(
                     collectionRepository.observeItems(current, collectionId),
@@ -176,15 +220,46 @@ class CollectionViewModel @Inject constructor(
                 ) { items, progress, collections, downloads ->
                     val byItem = ItemProgress.byItem(progress)
                     val downloaded = ItemProgress.downloadedItemIds(downloads)
-                    CollectionUiState(
-                        name = collections.firstOrNull { it.id == collectionId }?.name.orEmpty(),
+                    collections.firstOrNull { it.id == collectionId }?.name.orEmpty() to GroupRows(
                         rows = items.map { LibraryRow(it, byItem[it.id], isDownloaded = it.id in downloaded) },
-                        loaded = true,
+                        lastPlayed = ItemProgress.lastPlayedByItem(progress),
                     )
                 }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionUiState())
+
+    val state: StateFlow<CollectionUiState> =
+        combine(mirrored, query, libraryPrefs.settings) { answer, search, settings ->
+            val all = answer?.second?.rows.orEmpty()
+            val lastPlayed = answer?.second?.lastPlayed.orEmpty()
+            CollectionUiState(
+                name = answer?.first.orEmpty(),
+                rows = shapeItemGroup(all, settings.collectionSort, settings.collectionFilter, search) { index, row ->
+                    row.facts(isDownloaded = row.isDownloaded, lastPlayedAtMs = lastPlayed[row.item.id] ?: 0L)
+                        .copy(position = index)
+                },
+                total = all.size,
+                query = search,
+                sort = settings.collectionSort,
+                filter = settings.collectionFilter,
+                loaded = answer != null,
+            )
+        }
+            // Every progress write re-shapes the page, so the work stays off the main thread.
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionUiState())
+
+    fun setQuery(value: String) {
+        query.value = value
+    }
+
+    fun setSort(sort: ItemSort) {
+        viewModelScope.launch { libraryPrefs.setCollectionSort(sort) }
+    }
+
+    fun setFilter(filter: ListFilter) {
+        viewModelScope.launch { libraryPrefs.setCollectionFilter(filter) }
+    }
 
     /** Plain server URLs; the shared OkHttp interceptor attaches auth for Coil. */
     fun coverUrl(itemId: String, width: Int = 400): String? =

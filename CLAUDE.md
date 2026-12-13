@@ -123,22 +123,37 @@ that copy is not enough by itself: the repository is what the next session reads
 
 ## Sorts and filters go into every list
 
+**All views and lists are always sortable and filterable** (maintainer, 13 December 2026).
+A new list of items or episodes gets `ListControlsBar` with its sorts and `ListFilter.entries`
+on the day it is built. A list that cannot sensibly have a sort or a filter says why in the
+table below, and in the commit that adds it.
+
 **A new sort or filter option goes into every list that has list controls.** If one of the
 lists cannot have it, the change says why. On 6 October 2026, "Recently played" reached the
 Library grid only. The episode lists read `EpisodeSort`, not `ItemSort`, and Downloads keeps
 its own list, so the maintainer found the gap on the phone.
 
 Before you call the change done, search for `ListControlsBar(`, `SortOption(` and
-`ListFilter.entries`, and check each result. Today there are four lists:
+`ListFilter.entries`, and check each result. Today these are the lists:
 
-| List | Sorts | Filters |
+| List | Sorts (default first) | Filters |
 |---|---|---|
-| Library grid (`LibraryScreen.kt`) | `ItemSort` | `ListFilter.entries` |
+| Library grid (`LibraryScreen.kt`) | `ItemSort` without `SIZE` and `ARRANGED`; `LATEST_EPISODE` in a podcast library only, `SERIES` in a book library only | `ListFilter.entries` |
+| Author, series and narrator pages (`BrowseGroupScreen` in `BrowseScreen.kt`) | `groupSortOptions`: `SERIES` first, no `AUTHOR` on an author page, no `SERIES` on a page of podcasts only | `ListFilter.entries` |
+| One collection (`CollectionScreen` in `CollectionsScreen.kt`) | `COLLECTION_SORT_OPTIONS`: `ARRANGED` ("Collection order") first | `ListFilter.entries` |
 | One podcast's episodes (`ItemDetailScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
 | Episodes view (`AllEpisodesScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
-| Downloads (`DownloadsScreen.kt`) | `DOWNLOAD_SORTS` | `DOWNLOAD_FILTERS` |
+| Downloads (`DownloadsScreen.kt`) | `DOWNLOAD_SORTS`, its own pick of `ItemSort`. It does not offer `SERIES` | `DOWNLOAD_FILTERS` |
+| Authors, series and narrators lists (`BrowseScreen`) | `GroupSort`: name, most books | None: a filter asks about one item's listening state, and a name holds many. The page it opens has the filters |
+| Collections list (`CollectionsList` in `CollectionsScreen.kt`) | `GroupSort`: name, most books | None, for the same reason |
+| Queue (`QueueScreen.kt`) | None: the order is the play order, set by drag | None: every entry is there to be played |
+| Search (`SearchScreen.kt`) | None: the results are sections of mixed kinds, and the query is the filter. Each result opens a list that has controls | None |
+| Home shelves (`HomeScreen.kt`) | None: each shelf is a fixed question. "See all" opens the Library grid with its controls | None |
+| Not lists to browse: a book or episode page outside its episode list, Stats, the playback record, Accounts, Settings (it has its own search), the collection picker | None: each is one thing's page, a report or a short menu | None |
 
 Each list remembers its own sort and filter in `LibraryPrefs`. A new list gets its own keys.
+All author pages share one pair of keys, all series pages one, all narrator pages one, and
+all collections one.
 
 ## Play never waits on the network for a downloaded item
 

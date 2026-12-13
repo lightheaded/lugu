@@ -1,29 +1,21 @@
 package io.github.lightheaded.lugu.feature.library
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -38,9 +30,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.lightheaded.lugu.core.model.GroupSort
+import io.github.lightheaded.lugu.core.model.ItemSort
+import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.Series
 import io.github.lightheaded.lugu.core.sync.BrowseKind
+import io.github.lightheaded.lugu.core.sync.defaultGroupSort
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -51,10 +47,10 @@ import kotlinx.coroutines.launch
  * has never been able to link them anywhere; a link to a dead end is worse than plain
  * text, so the destination comes first and the links follow.
  *
- * The search box is not the shared [ListControlsBar]: that bar offers a sort and a filter
- * as well, and neither means anything to a list of names — there is nothing to order by
- * but the name, and nothing to filter on. What a list of several hundred authors does
- * need is the box, which is the same problem the episode list had.
+ * The shared [ListControlsBar] holds the search box and a sort: by name, or the names
+ * with the most books first. It has no filter. Each filter asks about the listening state
+ * of one thing, and a name holds many: an author is not "finished" because one book is.
+ * The filters are on the page each name opens.
  *
  * It also needs the same A–Z rail the grid has, and for a stronger reason: a grid row holds
  * three covers and a name list holds one name, so four hundred authors is four hundred rows
@@ -69,6 +65,7 @@ fun BrowseScreen(
     viewModel: BrowseViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val queryText by viewModel.queryText.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -88,22 +85,20 @@ fun BrowseScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             // The same rule as the collections list: a box for three names costs a row and
             // finds nothing the eye does not. Kept while it holds words, so that a list that
-            // shrinks under a search never hides the search that shrank it.
-            if (searchEarnsItsPlace(state.totalGroups) || state.query.isNotEmpty()) {
-                OutlinedTextField(
-                    value = state.query,
-                    onValueChange = viewModel::setQuery,
-                    label = { Text("Search ${state.kind.label.lowercase(Locale.UK)}", maxLines = 1) },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.setQuery("") }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            // shrinks under a search never hides the search that shrank it. The sort chip
+            // stays whenever there is more than one name to order.
+            if (state.totalGroups > 1 || queryText.isNotEmpty()) {
+                ListControlsBar(
+                    query = queryText,
+                    onQueryChange = viewModel::setQuery,
+                    searchPlaceholder = "Search ${state.kind.label.lowercase(Locale.UK)}",
+                    sortOptions = groupListSortOptions(state.mediaType),
+                    selectedSortId = state.sort.id,
+                    onSortSelected = { viewModel.setSort(GroupSort.fromId(it)) },
+                    filters = emptyList(),
+                    selectedFilter = ListFilter.ALL,
+                    onFilterSelected = {},
+                    showSearch = searchEarnsItsPlace(state.totalGroups) || queryText.isNotEmpty(),
                 )
             }
 
@@ -133,9 +128,8 @@ fun BrowseScreen(
             val showRail = fastScrollEarnsItsPlace(
                 itemCount = letterKeys.size,
                 letterCount = letters.size,
-                // A list of names has one possible ordering and is always in it, so the
-                // rail's precondition is met by construction rather than by a setting.
-                orderedAlphabetically = true,
+                // The letters mean something only while the names are in A–Z order.
+                orderedAlphabetically = state.sort == GroupSort.NAME,
             )
             val currentLetter by remember(letterKeys) {
                 derivedStateOf { letterKeys.getOrNull(listState.firstVisibleItemIndex)?.let(::initialOf) }
@@ -185,7 +179,8 @@ fun BrowseScreen(
  *
  * A grid of the same cards the library grid uses, rather than a list of titles: the cover
  * is how people recognise a book they own, and a page that looked nothing like the grid it
- * was reached from would have to be learned separately.
+ * was reached from would have to be learned separately. The same list controls as the grid
+ * sit above it, and the page opens in series order.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -196,6 +191,7 @@ fun BrowseGroupScreen(
     viewModel: BrowseGroupViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val queryText by viewModel.queryText.collectAsStateWithLifecycle()
 
     Scaffold(
         modifier = modifier,
@@ -210,60 +206,60 @@ fun BrowseGroupScreen(
             )
         },
     ) { padding ->
-        if (state.rows.isEmpty()) {
-            Box(
-                Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (state.loaded) {
-                        "Nothing here any more. The library may have been re-synced since " +
-                            "this page was opened."
-                    } else {
-                        "Loading…"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            return@Scaffold
-        }
-
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 140.dp),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        BrowseGroupContent(
+            state = state,
+            queryText = queryText,
+            onQueryChange = viewModel::setQuery,
+            onSortSelected = viewModel::setSort,
+            onFilterSelected = viewModel::setFilter,
+            coverUrlFor = { viewModel.coverUrl(it) },
+            onOpenItem = onOpenItem,
             modifier = Modifier.fillMaxSize().padding(padding),
-        ) {
-            items(state.rows, key = { it.item.id }) { row ->
-                Column {
-                    ItemCard(
-                        row = row,
-                        coverUrl = viewModel.coverUrl(row.item.id),
-                        onClick = { onOpenItem(row.item.id) },
-                    )
-                    // Only a series page numbers its entries, and it is the whole reason
-                    // that page exists. Under the card rather than over it, so that a
-                    // volume the server gave no number to does not push its cover out of
-                    // line with the rest of the row.
-                    if (state.kind == BrowseKind.SERIES) {
-                        val sequence = remember(row.item.seriesName, state.name) {
-                            seriesSequenceLabelWithin(row.item.seriesName, state.name)
-                        }
-                        sequence?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        )
     }
 }
+
+/** The page under its top bar, from plain state, so that a screenshot test can draw it. */
+@Composable
+internal fun BrowseGroupContent(
+    state: BrowseGroupUiState,
+    queryText: String,
+    onQueryChange: (String) -> Unit,
+    onSortSelected: (ItemSort) -> Unit,
+    onFilterSelected: (ListFilter) -> Unit,
+    coverUrlFor: (String) -> String?,
+    onOpenItem: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ItemGroupContent(
+        rows = state.rows,
+        total = state.total,
+        loaded = state.loaded,
+        queryText = queryText,
+        onQueryChange = onQueryChange,
+        sortOptions = groupSortOptions(state.kind, state.hasBooks),
+        selectedSortId = state.sort.id,
+        onSortSelected = { onSortSelected(ItemSort.fromId(it, defaultGroupSort(state.kind))) },
+        filter = state.filter,
+        onFilterSelected = onFilterSelected,
+        nothingThere = "Nothing here any more. The library may have been re-synced since " +
+            "this page was opened.",
+        coverUrlFor = coverUrlFor,
+        onOpenItem = onOpenItem,
+        modifier = modifier,
+        // Only a series page numbers its entries, and it is the whole reason that page
+        // exists.
+        caption = { row ->
+            if (state.kind == BrowseKind.SERIES) seriesSequenceLabelWithin(row.item.seriesName, state.name) else null
+        },
+    )
+}
+
+/** By name, or the most books first. A podcast library counts podcasts. */
+internal fun groupListSortOptions(mediaType: MediaType): List<SortOption> = listOf(
+    SortOption(GroupSort.NAME.id, GroupSort.NAME.label),
+    SortOption(GroupSort.MOST.id, if (mediaType == MediaType.PODCAST) "Most podcasts" else GroupSort.MOST.label),
+)
 
 /**
  * "12 books", or "12 podcasts" in a library of those.

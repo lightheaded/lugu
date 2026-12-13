@@ -14,6 +14,13 @@ data class LibraryItem(
     val authorName: String? = null,
     val narratorName: String? = null,
     val seriesName: String? = null,
+    /**
+     * The first series without its number ("The Breakwater #2" gives "The Breakwater"), and
+     * that number. Both are null for a book in no series. They order an author's books by
+     * series; a series page reads its own number from [seriesName] instead.
+     */
+    val seriesTitle: String? = null,
+    val seriesSequence: Double? = null,
     val description: String? = null,
     val durationSec: Double = 0.0,
     val sizeBytes: Long = 0L,

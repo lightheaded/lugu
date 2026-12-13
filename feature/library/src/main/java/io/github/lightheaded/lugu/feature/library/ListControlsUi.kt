@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
@@ -59,9 +60,10 @@ data class SortOption(val id: String, val label: String)
 /**
  * Search, sort and filter, in the one place every long list needs them.
  *
- * Built once and shared because these are the same three questions on the library grid,
- * the episode list and the downloads screen — and because three separate implementations
- * is how three screens end up disagreeing about what "in progress" means.
+ * Built once and shared because these are the same three questions on every list in the
+ * app: the library grid, the author, series and narrator pages, a collection, the episode
+ * lists and the downloads screen. Separate implementations are how screens end up
+ * disagreeing about what "in progress" means.
  *
  * Search is a plain box rather than an icon that expands: on a list you are filtering it
  * is the control used most, and hiding the most-used control behind a tap to save a row
@@ -100,6 +102,12 @@ fun ListControlsBar(
     searchDescription: String? = null,
     /** Side padding of the bar. A caller inside an already padded list passes 0. */
     horizontalPadding: Dp = 16.dp,
+    /**
+     * Whether the search box is drawn. A short list of names leaves it out, because a box
+     * over a few rows finds nothing the eye does not (see [searchEarnsItsPlace]). The sort
+     * chip then keeps its place at the end of the row.
+     */
+    showSearch: Boolean = true,
 ) {
     Column(modifier) {
         Row(
@@ -107,7 +115,8 @@ fun ListControlsBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
+            if (!showSearch) Spacer(Modifier.weight(1f))
+            if (showSearch) OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
                 // Ellipsis, not the default hard clip. The label is the only text in this
@@ -140,7 +149,8 @@ fun ListControlsBar(
             )
         }
 
-        LazyRow(
+        // A list of names has no filter, and an empty row of chips would still take room.
+        if (filters.isNotEmpty()) LazyRow(
             contentPadding = PaddingValues(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

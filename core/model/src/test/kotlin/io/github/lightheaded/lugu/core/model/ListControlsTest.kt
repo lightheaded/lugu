@@ -202,4 +202,123 @@ class ListControlsTest {
         assertThat(EpisodeSort.fromId(null)).isEqualTo(EpisodeSort.NEWEST)
         assertThat(ListFilter.fromId("")).isEqualTo(ListFilter.ALL)
     }
+
+    private fun volume(title: String, series: String?, sequence: Double?, position: Int = 0) =
+        ListFacts(title = title, series = series, seriesSequence = sequence, position = position)
+
+    private fun seriesOrder(vararg rows: ListFacts): List<String> =
+        ListControls.sortItems(rows.toList(), ItemSort.SERIES) { it }.map { it.title }
+
+    @Test
+    fun `series order reads the number as a number, decimals included`() {
+        val order = seriesOrder(
+            volume("Ten", "Riverton", 10.0),
+            volume("Two", "Riverton", 2.0),
+            volume("Interlude", "Riverton", 2.5),
+            volume("One", "Riverton", 1.0),
+        )
+
+        // As text, "10" would come before "2". The novella numbered 2.5 sits between.
+        assertThat(order).containsExactly("One", "Two", "Interlude", "Ten").inOrder()
+    }
+
+    @Test
+    fun `a volume with no number comes after the numbered ones of its series`() {
+        val order = seriesOrder(
+            volume("Riverton Stories", "Riverton", null),
+            volume("Riverton Dusk", "Riverton", 2.0),
+            volume("Riverton Dawn", "Riverton", 1.0),
+        )
+
+        assertThat(order).containsExactly("Riverton Dawn", "Riverton Dusk", "Riverton Stories").inOrder()
+    }
+
+    @Test
+    fun `unnumbered volumes keep the order they arrived in before the title`() {
+        // A series page arrives in the server's own order for the volumes with no number,
+        // which is worth more than the alphabet.
+        val order = seriesOrder(
+            volume("Alpha", "The Tidelands", null, position = 2),
+            volume("Zulu", "The Tidelands", null, position = 0),
+            volume("Mike", "The Tidelands", null, position = 1),
+        )
+
+        assertThat(order).containsExactly("Zulu", "Mike", "Alpha").inOrder()
+    }
+
+    @Test
+    fun `series order groups each series by name and puts books in no series last`() {
+        val order = seriesOrder(
+            volume("Standalone B", null, null),
+            volume("Riverton Dusk", "Riverton", 2.0),
+            volume("Lighthouse Wakes", "The Breakwater", 1.0),
+            volume("Standalone A", "  ", null),
+            volume("Riverton Dawn", "Riverton", 1.0),
+            volume("Lighthouse Falls", "The Breakwater", 2.0),
+        )
+
+        // A blank series name counts as none. The books in no series fall back to title.
+        assertThat(order).containsExactly(
+            "Riverton Dawn",
+            "Riverton Dusk",
+            "Lighthouse Wakes",
+            "Lighthouse Falls",
+            "Standalone A",
+            "Standalone B",
+        ).inOrder()
+    }
+
+    @Test
+    fun `series names are compared the way a person reads them`() {
+        val order = seriesOrder(
+            volume("Later", "Example Series 10", 1.0),
+            volume("Earlier", "Example Series 2", 1.0),
+        )
+
+        assertThat(order).containsExactly("Earlier", "Later").inOrder()
+    }
+
+    @Test
+    fun `the same number in one series falls back to arrival and then title`() {
+        val order = seriesOrder(
+            volume("B edition", "Riverton", 1.0),
+            volume("A edition", "Riverton", 1.0),
+        )
+
+        assertThat(order).containsExactly("A edition", "B edition").inOrder()
+    }
+
+    @Test
+    fun `as arranged keeps the arrival order whatever the titles`() {
+        val rows = listOf(
+            volume("Charlie", null, null, position = 0),
+            volume("Alpha", null, null, position = 1),
+            volume("Bravo", null, null, position = 2),
+        )
+
+        val order = ListControls.sortItems(rows.shuffled(), ItemSort.ARRANGED) { it }.map { it.title }
+
+        assertThat(order).containsExactly("Charlie", "Alpha", "Bravo").inOrder()
+    }
+
+    @Test
+    fun `a list of names sorts by name or by the most books`() {
+        data class Name(val name: String, val count: Int)
+        val names = listOf(Name("Corven", 3), Name("Cardrow", 12), Name("Vale", 3), Name("Example Author", 1))
+
+        val byName = ListControls.sortGroups(names, GroupSort.NAME, { it.name }, { it.count })
+        val byMost = ListControls.sortGroups(names, GroupSort.MOST, { it.name }, { it.count })
+
+        assertThat(byName.map { it.name }).containsExactly("Cardrow", "Corven", "Example Author", "Vale").inOrder()
+        // The name breaks the tie between the two with three books.
+        assertThat(byMost.map { it.name }).containsExactly("Cardrow", "Corven", "Vale", "Example Author").inOrder()
+    }
+
+    @Test
+    fun `a stored sort with its own fallback keeps the page's default`() {
+        assertThat(ItemSort.fromId(null, ItemSort.SERIES)).isEqualTo(ItemSort.SERIES)
+        assertThat(ItemSort.fromId("nonsense", ItemSort.ARRANGED)).isEqualTo(ItemSort.ARRANGED)
+        assertThat(ItemSort.fromId("title", ItemSort.SERIES)).isEqualTo(ItemSort.TITLE)
+        assertThat(GroupSort.fromId(null)).isEqualTo(GroupSort.NAME)
+    }
 }
