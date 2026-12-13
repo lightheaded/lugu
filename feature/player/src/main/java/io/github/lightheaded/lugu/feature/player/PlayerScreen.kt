@@ -465,7 +465,7 @@ private fun PortraitPlayerContent(
         CoverArt(
             coverUrl = header.coverUrl,
             title = header.title,
-            enabled = header.titleLink != null,
+            link = header.titleLink,
             onOpen = { header.titleLink?.let(onOpenLink) },
             /*
              * The cover is the one thing here that can give up space, so it does: it is
@@ -487,7 +487,6 @@ private fun PortraitPlayerContent(
             title = header.title,
             author = header.credit,
             enabled = header.titleLink != null,
-            onOpen = { header.titleLink?.let(onOpenLink) },
             onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
             series = series,
             onOpenSeries = { series?.link?.let(onOpenLink) },
@@ -621,7 +620,7 @@ private fun LandscapePlayerContent(
             CoverArt(
                 coverUrl = header.coverUrl,
                 title = header.title,
-                enabled = header.titleLink != null,
+                link = header.titleLink,
                 onOpen = { header.titleLink?.let(onOpenLink) },
                 // Bounded by the row's height rather than by width, because width is the
                 // scarce dimension in landscape and height is what a phone on its side
@@ -633,7 +632,6 @@ private fun LandscapePlayerContent(
                 title = header.title,
                 author = header.credit,
                 enabled = header.titleLink != null,
-                onOpen = { header.titleLink?.let(onOpenLink) },
                 onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
                 series = series,
                 onOpenSeries = { series?.link?.let(onOpenLink) },
@@ -708,14 +706,16 @@ private fun LandscapePlayerContent(
 }
 
 /** The cover art. The biggest thing on the screen, and it looks like the book, so it goes
- * where the book does. Clipped first, so the ripple follows the corners rather than the
- * square behind them. [modifier] carries the size, which differs between portrait and
- * landscape. */
+ * where the book does: the book's page, or for a podcast the episode's page (see [titleLink]).
+ * The title under it is plain text, so the cover is the one way there from the top of the
+ * screen, and the details view has the same link in words. Clipped first, so the ripple
+ * follows the corners rather than the square behind them. [modifier] carries the size, which
+ * differs between portrait and landscape. */
 @Composable
 private fun CoverArt(
     coverUrl: String?,
     title: String?,
-    enabled: Boolean,
+    link: PlayerLink?,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -726,16 +726,23 @@ private fun CoverArt(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(enabled = enabled, onClick = onOpen),
+            .clickable(
+                enabled = link != null,
+                onClickLabel = link?.let(::itemPageLabel),
+                role = Role.Button,
+                onClick = onOpen,
+            ),
     )
 }
 
 /**
  * The title, the credit under it, and the series under that.
  *
- * The title leads to the thing that plays: the book, or for a podcast the episode — see
- * [titleLink]. The credit leads to the author, or for a podcast to the show — see
- * [authorLink]. The series line leads to the series page. Each line that leads somewhere is
+ * The title is plain text and takes no tap. It used to lead to the item, with nothing to show
+ * it, beside a credit that looked the same and led somewhere else. The cover leads to the item
+ * now, and the details view says so in words. The credit leads to the author, or for a podcast
+ * to the show — see [authorLink]. The series line leads to the series page. Each line that
+ * leads somewhere is
  * drawn as a [PlayerTextLink], in the primary colour with a chevron, because nobody presses
  * grey text to find out whether it does anything. With no destination it stays grey and
  * does not take a tap.
@@ -749,7 +756,6 @@ internal fun TitleAndAuthor(
     title: String,
     author: String?,
     enabled: Boolean,
-    onOpen: () -> Unit,
     onOpenAuthor: (() -> Unit)? = null,
     series: SeriesLine? = null,
     onOpenSeries: () -> Unit = {},
@@ -760,7 +766,6 @@ internal fun TitleAndAuthor(
         textAlign = TextAlign.Center,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.clickable(enabled = enabled, onClick = onOpen),
     )
     // The credit line is always one line tall. An item with no author keeps the empty
     // line, so "Starting…" can appear in it while the next item starts and push nothing
@@ -776,6 +781,13 @@ internal fun TitleAndAuthor(
     series?.let { line ->
         PlayerTextLink(text = line.text, onClick = onOpenSeries)
     }
+}
+
+/** What the cover says it does to a screen reader: "Open book page". */
+internal fun itemPageLabel(link: PlayerLink): String = when (link) {
+    is PlayerLink.Episode -> "Open episode page"
+    is PlayerLink.Item -> "Open book page"
+    is PlayerLink.Group -> "Open page"
 }
 
 /** The height of one link line: more than the text, so a thumb can find it. */
@@ -853,10 +865,12 @@ private fun ChapterReadout(
             .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // The link colour only when it opens the list. An item with one chapter has
+            // nothing to open, and a coloured title that takes no tap is a broken promise.
             Text(
                 title,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (hasChapterList) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 // Takes what is left after the chevron, so a long title ellipsizes

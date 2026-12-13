@@ -58,30 +58,33 @@ class PlayerLinksTest {
     }
 
     @Test
-    fun `a tap on the title and a tap on the credit go to different places`() {
+    fun `the title is plain text, and the credit of an episode opens the show`() {
         val opened = mutableListOf<PlayerLink>()
         compose.setContent {
-            // In a Column, as on the player: the composable emits two lines and no layout.
+            // In a Column, as on the player: the composable emits its lines and no layout.
             MaterialTheme {
                 Column {
                     TitleAndAuthor(
                         title = "Episode seven",
                         author = "Harbour Radio",
                         enabled = true,
-                        onOpen = { opened += titleLink("li_show", "ep_7") },
                         onOpenAuthor = { opened += authorLink("li_show", "ep_7", "Harbour Radio")!! },
                     )
                 }
             }
         }
 
-        compose.onNodeWithText("Episode seven").performClick()
+        // The cover leads to the episode. The title looks plain, so it acts plain.
+        compose.onNodeWithText("Episode seven").assertHasNoClickAction()
         compose.onNodeWithText("Harbour Radio").performClick()
 
-        assertThat(opened).containsExactly(
-            PlayerLink.Episode("li_show", "ep_7"),
-            PlayerLink.Item("li_show"),
-        ).inOrder()
+        assertThat(opened).containsExactly(PlayerLink.Item("li_show"))
+    }
+
+    @Test
+    fun `the cover says which page it opens`() {
+        assertThat(itemPageLabel(titleLink("li_show", "ep_7"))).isEqualTo("Open episode page")
+        assertThat(itemPageLabel(titleLink("li_book", null))).isEqualTo("Open book page")
     }
 
     @Test
@@ -89,12 +92,12 @@ class PlayerLinksTest {
         compose.setContent {
             MaterialTheme {
                 Column {
-                    TitleAndAuthor(title = "Untitled", author = "Someone", enabled = true, onOpen = {})
+                    TitleAndAuthor(title = "Untitled", author = "Someone", enabled = true)
                 }
             }
         }
 
-        compose.onNodeWithText("Untitled").assertHasClickAction()
+        compose.onNodeWithText("Untitled").assertHasNoClickAction()
         compose.onNodeWithText("Someone").assertHasNoClickAction()
     }
 
@@ -109,7 +112,6 @@ class PlayerLinksTest {
                         title = "Lighthouse Falls",
                         author = "James T. R. Corven",
                         enabled = true,
-                        onOpen = {},
                         onOpenAuthor = {},
                         series = line,
                         onOpenSeries = { opened += line.link },

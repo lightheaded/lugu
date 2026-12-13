@@ -49,7 +49,6 @@ class TitleAndAuthorHeightTest {
                         title = "A book",
                         author = author,
                         enabled = true,
-                        onOpen = {},
                         onOpenAuthor = {},
                     )
                 }
@@ -71,14 +70,15 @@ class TitleAndAuthorHeightTest {
         compose.setContent {
             MaterialTheme {
                 Column {
-                    TitleAndAuthor(title = "A book", author = null, enabled = true, onOpen = {}, onOpenAuthor = {})
+                    TitleAndAuthor(title = "A book", author = null, enabled = true, onOpenAuthor = {})
                 }
             }
         }
 
-        // The title is the only node with text or a click: the reserved line has no semantics.
+        // The title is the only node with text, and nothing takes a click: the reserved line
+        // has no semantics, and the title is plain text.
         compose.onAllNodesWithText("", substring = true).assertCountEquals(1)
-        compose.onAllNodes(hasClickAction()).assertCountEquals(1)
+        compose.onAllNodes(hasClickAction()).assertCountEquals(0)
     }
 
     @Test
