@@ -198,7 +198,7 @@ class DownloadEngine @Inject constructor(
 
         val message = StorageCap.stoppedMessage(bytesOnDisk, capBytes)
         inFlight.forEach { row ->
-            downloadDao.updateState(
+            downloadDao.updateFold(
                 serverId = row.serverId,
                 userId = row.userId,
                 itemId = row.libraryItemId,
@@ -252,7 +252,7 @@ class DownloadEngine @Inject constructor(
 
         val folded = DownloadAggregation.fold(files, row.bytesTotal)
 
-        downloadDao.updateState(
+        downloadDao.updateFold(
             serverId = row.serverId,
             userId = row.userId,
             itemId = row.libraryItemId,

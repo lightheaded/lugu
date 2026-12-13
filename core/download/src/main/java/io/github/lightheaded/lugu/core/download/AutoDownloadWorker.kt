@@ -130,7 +130,11 @@ object DownloadScheduler {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(QUEUE_WORK, ExistingWorkPolicy.KEEP, request)
+        // Best effort, and never a reason for a tap to fail: the row is in Room already, and
+        // the next start of the app runs the queue too.
+        runCatching {
+            WorkManager.getInstance(context).enqueueUniqueWork(QUEUE_WORK, ExistingWorkPolicy.KEEP, request)
+        }
     }
 
     /**

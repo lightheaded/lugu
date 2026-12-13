@@ -1298,6 +1298,35 @@ interface DownloadDao {
         error: String?,
     )
 
+    /**
+     * [updateState] for the download engine's fold, which never writes over the queue.
+     *
+     * The engine reads its rows before it folds them, and a pause or a cancel can land in
+     * between. The guard is in SQL so that the check and the write are one step: a row that
+     * is waiting, paused or pending-delete now keeps its state, whatever the engine read.
+     */
+    @Query(
+        """
+        UPDATE download SET state = :state, bytesDownloaded = :bytesDownloaded, percent = :percent,
+                            bytesTotal = :bytesTotal, completedAtMs = :completedAtMs, error = :error
+        WHERE serverId = :serverId AND userId = :userId
+          AND libraryItemId = :itemId AND episodeKey = :episodeKey
+          AND state NOT IN ('waiting', 'paused', 'pending_delete')
+        """,
+    )
+    suspend fun updateFold(
+        serverId: String,
+        userId: String,
+        itemId: String,
+        episodeKey: String,
+        state: String,
+        bytesDownloaded: Long,
+        bytesTotal: Long,
+        percent: Float,
+        completedAtMs: Long,
+        error: String?,
+    )
+
     @Query(
         """
         DELETE FROM download

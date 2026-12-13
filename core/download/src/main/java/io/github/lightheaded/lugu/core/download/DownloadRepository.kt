@@ -217,6 +217,14 @@ class DownloadRepository @Inject constructor(
     /** One pump at a time, so two events cannot give Media3 two items. */
     private val pumpLock = Mutex()
 
+    /**
+     * Runs the pump without waiting for it. For the taps: a pump can wait for the server, and
+     * the Undo offer or the note of a tap must not wait with it.
+     */
+    private fun pumpLater() {
+        lateScope.launch { runCatching { pumpQueue() } }
+    }
+
     init {
         // When an item completes, fails or stops, the next one in the queue starts.
         lateScope.launch {
@@ -312,6 +320,16 @@ class DownloadRepository @Inject constructor(
      * an unresolved host name, never reach the screen for this case.
      */
     suspend fun download(account: ActiveAccount, itemId: String, episodeId: String?): Result<DownloadQueued> = runCatching {
+        // A finished download, or one already in the queue, stays as it is. A second tap,
+        // or a batch that holds an item that is downloaded already, must not reset it to the
+        // end of the queue, nor take its manifest away. A failed row is the exception: the
+        // tap is its retry.
+        val before = downloadDao.get(account.serverId, account.userId, itemId, episodeKeyOf(episodeId))
+        if (before != null && before.state != DownloadState.FAILED &&
+            (before.state == DownloadState.COMPLETED || before.isInQueue())
+        ) {
+            return@runCatching DownloadQueued.QUEUED
+        }
         val dto = try {
             client.item(itemId, expanded = true)
         } catch (failure: Exception) {
@@ -353,7 +371,7 @@ class DownloadRepository @Inject constructor(
                 queuePosition = existing?.takeIf { it.isInQueue() }?.queuePosition ?: downloadDao.nextQueuePosition(),
             ),
         )
-        pumpQueue()
+        pumpLater()
 
         // The picture, kept for as long as the audio is. Last, and unable to fail the
         // download: a cover is how a book is recognised offline, but a book with no cover
@@ -513,9 +531,13 @@ class DownloadRepository @Inject constructor(
                     }
                 }
                 is DownloadQueue.Step.Start -> {
-                    start(step.row)
                     // Loop once more: a row that failed the cap check goes on to the next one,
-                    // and a row that started makes the next step Idle.
+                    // and a row that started makes the next step Idle. A row that Android did
+                    // not let start ends the pass, and the queue job tries again later.
+                    if (!start(step.row)) {
+                        DownloadScheduler.resumeQueue(context)
+                        result = PumpResult.WAITING_FOR_NETWORK
+                    }
                 }
             }
         }
@@ -556,17 +578,23 @@ class DownloadRepository @Inject constructor(
         return true
     }
 
-    /** Hands the files of one waiting row to Media3, after a last check of the cap. */
-    private suspend fun start(row: DownloadEntity) {
+    /**
+     * Hands the files of one waiting row to Media3, after a last check of the cap.
+     *
+     * Returns false only if the download service could not be started. Then the row goes
+     * back to waiting, because a row marked queued with no file in Media3 would hold the
+     * queue for ever.
+     */
+    private suspend fun start(row: DownloadEntity): Boolean {
         // Re-read, as the delete sweep does: a cancel can land between the query and here.
-        val current = downloadDao.get(row.serverId, row.userId, row.libraryItemId, row.episodeKey) ?: return
-        if (current.state != DownloadState.WAITING) return
+        val current = downloadDao.get(row.serverId, row.userId, row.libraryItemId, row.episodeKey) ?: return true
+        if (current.state != DownloadState.WAITING) return true
         val manifest = runCatching {
             AbsJson.decodeFromString(DownloadManifest.serializer(), current.tracksJson)
         }.getOrNull()
         if (manifest == null || manifest.tracks.isEmpty()) {
             fail(current, DownloadRefusedException(DownloadRefusal.NoAudioFiles).message.orEmpty())
-            return
+            return true
         }
         val settings = downloadPrefs.current()
         // The bytes that this row already holds, after a pause, are on disk and counted.
@@ -575,7 +603,7 @@ class DownloadRepository @Inject constructor(
             checkCap(stillNeeded, settings.storageCapBytes)
         } catch (refused: DownloadRefusedException) {
             fail(current, refused.message.orEmpty())
-            return
+            return true
         }
 
         downloadDao.updateState(
@@ -590,21 +618,40 @@ class DownloadRepository @Inject constructor(
             completedAtMs = 0,
             error = null,
         )
-        engine.applyRequirements(settings.wifiOnly, settings.requiresCharging)
-        manifest.tracks.forEach { track ->
-            // With no stop reason, which also clears the one that a pause or a cancel set,
-            // so that a file stopped part way continues from its bytes.
-            DownloadService.sendAddDownload(
-                context,
-                LuguDownloadService::class.java,
-                DownloadRequest.Builder(track.cacheKey, android.net.Uri.parse(track.url))
+        val sent = runCatching {
+            engine.applyRequirements(settings.wifiOnly, settings.requiresCharging)
+            manifest.tracks.forEach { track ->
+                // With no stop reason, which also clears the one that a pause or a cancel set,
+                // so that a file stopped part way continues from its bytes.
+                val request = DownloadRequest.Builder(track.cacheKey, android.net.Uri.parse(track.url))
                     .setCustomCacheKey(track.cacheKey)
                     .setMimeType(track.mimeType)
-                    .build(),
-                androidx.media3.exoplayer.offline.Download.STOP_REASON_NONE,
-                /* foreground = */ false,
+                    .build()
+                val none = androidx.media3.exoplayer.offline.Download.STOP_REASON_NONE
+                try {
+                    DownloadService.sendAddDownload(context, LuguDownloadService::class.java, request, none, false)
+                } catch (refused: IllegalStateException) {
+                    // Android refuses a plain service start while the app is in the background,
+                    // which is where the queue job runs. A foreground start is the way in then.
+                    DownloadService.sendAddDownload(context, LuguDownloadService::class.java, request, none, true)
+                }
+            }
+        }.isSuccess
+        if (!sent) {
+            downloadDao.updateState(
+                serverId = current.serverId,
+                userId = current.userId,
+                itemId = current.libraryItemId,
+                episodeKey = current.episodeKey,
+                state = DownloadState.WAITING,
+                bytesDownloaded = current.bytesDownloaded,
+                bytesTotal = current.bytesTotal,
+                percent = current.percent,
+                completedAtMs = 0,
+                error = null,
             )
         }
+        return sent
     }
 
     private suspend fun fail(row: DownloadEntity, message: String) {
@@ -663,7 +710,7 @@ class DownloadRepository @Inject constructor(
             error = null,
         )
         if (row.state != DownloadState.WAITING) stopFiles(row)
-        pumpQueue()
+        pumpLater()
         return true
     }
 
@@ -689,7 +736,7 @@ class DownloadRepository @Inject constructor(
             error = null,
         )
         if (!row.hasManifest) DownloadScheduler.resumeQueue(context)
-        pumpQueue()
+        pumpLater()
     }
 
     /**
@@ -732,7 +779,7 @@ class DownloadRepository @Inject constructor(
             error = row.error,
         )
         if (row.isHeldByMedia3()) stopFiles(row)
-        pumpQueue()
+        pumpLater()
         return row
     }
 
@@ -751,7 +798,7 @@ class DownloadRepository @Inject constructor(
         val row = downloadDao.get(account.serverId, account.userId, itemId, episodeKey) ?: return
         removeRow(row)
         // A cancelled item makes room for the next one.
-        pumpQueue()
+        pumpLater()
     }
 
     /**
@@ -806,7 +853,7 @@ class DownloadRepository @Inject constructor(
         downloadDao.upsert(restored)
         if (restored.state == DownloadState.WAITING) {
             if (!restored.hasManifest) DownloadScheduler.resumeQueue(context)
-            pumpQueue()
+            pumpLater()
         }
     }
 
