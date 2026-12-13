@@ -7,38 +7,42 @@ import org.junit.Test
 class SmartRewindTest {
 
     private val settings = SmartRewind.Settings()
+    private val max = settings.maxRewindSec.toDouble()
 
     @Test
-    fun `a brief pause rewinds nothing`() {
+    fun `no pause rewinds nothing`() {
         assertThat(SmartRewind.rewindSeconds(0)).isEqualTo(0.0)
-        assertThat(SmartRewind.rewindSeconds(5_000)).isEqualTo(0.0)
-        assertThat(SmartRewind.rewindSeconds(29_999)).isEqualTo(0.0)
+        assertThat(SmartRewind.rewindSeconds(-5_000)).isEqualTo(0.0)
     }
 
     @Test
-    fun `a long pause rewinds the full amount`() {
-        assertThat(SmartRewind.rewindSeconds(3_600_000)).isEqualTo(settings.maxRewindSec)
-        assertThat(SmartRewind.rewindSeconds(48 * 3_600_000L)).isEqualTo(settings.maxRewindSec)
+    fun `a pause under two seconds rewinds one second`() {
+        assertThat(SmartRewind.rewindSeconds(100)).isEqualTo(1.0)
+        assertThat(SmartRewind.rewindSeconds(1_000)).isEqualTo(1.0)
+        assertThat(SmartRewind.rewindSeconds(1_999)).isEqualTo(1.0)
     }
 
     @Test
-    fun `a few minutes away costs a few seconds`() {
-        val twoMinutes = SmartRewind.rewindSeconds(120_000)
-        assertThat(twoMinutes).isGreaterThan(0.0)
-        assertThat(twoMinutes).isLessThan(15.0)
+    fun `a pause of two seconds rewinds three, with no cliff after it`() {
+        assertThat(SmartRewind.rewindSeconds(2_000)).isEqualTo(3.0)
+        assertThat(SmartRewind.rewindSeconds(2_100)).isIn(com.google.common.collect.Range.open(3.0, 3.5))
+    }
+
+    @Test
+    fun `half a minute away costs about thirteen seconds`() {
+        assertThat(SmartRewind.rewindSeconds(30_000)).isWithin(0.1).of(12.75)
+    }
+
+    @Test
+    fun `an hour away rewinds the full thirty seconds, and longer does not rewind more`() {
+        assertThat(SmartRewind.rewindSeconds(3_600_000)).isEqualTo(30.0)
+        assertThat(SmartRewind.rewindSeconds(48 * 3_600_000L)).isEqualTo(30.0)
     }
 
     /** Longer away must never mean less rewind — the curve has to be monotonic. */
     @Test
     fun `rewind never decreases as the pause lengthens`() {
-        var previous = 0.0
-        var pauseMs = 0L
-        while (pauseMs < 8 * 3_600_000L) {
-            val current = SmartRewind.rewindSeconds(pauseMs)
-            assertThat(current).isAtLeast(previous)
-            previous = current
-            pauseMs += 5_000
-        }
+        assertMonotonic(settings)
     }
 
     @Test
@@ -48,8 +52,54 @@ class SmartRewindTest {
             val pause = random.nextLong(-10_000, 100L * 3_600_000)
             val rewind = SmartRewind.rewindSeconds(pause)
             assertThat(rewind).isAtLeast(0.0)
-            assertThat(rewind).isAtMost(settings.maxRewindSec)
+            assertThat(rewind).isAtMost(max)
         }
+    }
+
+    @Test
+    fun `the listener's own amounts shape the curve`() {
+        val own = SmartRewind.Settings(
+            shortPauseRewindSec = 2,
+            minRewindSec = 5,
+            maxRewindSec = 60,
+            fullRewindAfterSec = 15 * 60,
+        )
+
+        assertThat(SmartRewind.rewindSeconds(1_000, own)).isEqualTo(2.0)
+        assertThat(SmartRewind.rewindSeconds(2_000, own)).isEqualTo(5.0)
+        assertThat(SmartRewind.rewindSeconds(15 * 60_000L, own)).isEqualTo(60.0)
+        assertThat(SmartRewind.rewindSeconds(3_600_000, own)).isEqualTo(60.0)
+        // Halfway along the logarithm, halfway between the two amounts.
+        val halfway = (2.0 * Math.sqrt(450.0) * 1000).toLong()
+        assertThat(SmartRewind.rewindSeconds(halfway, own)).isWithin(0.1).of(32.5)
+        assertMonotonic(own)
+    }
+
+    @Test
+    fun `a short-pause rewind of zero leaves a short pause where it was`() {
+        val off = SmartRewind.Settings(shortPauseRewindSec = 0)
+        assertThat(SmartRewind.rewindSeconds(1_500, off)).isEqualTo(0.0)
+        assertThat(SmartRewind.rewindSeconds(2_000, off)).isEqualTo(3.0)
+    }
+
+    @Test
+    fun `settings that make no sense are made consistent, never a rewind that runs backwards`() {
+        val odd = SmartRewind.Settings(
+            shortPauseRewindSec = 10,
+            minRewindSec = 20,
+            maxRewindSec = 5,
+            fullRewindAfterSec = 1,
+        )
+        val fixed = odd.normalized()
+
+        assertThat(fixed.maxRewindSec).isAtLeast(fixed.minRewindSec)
+        assertThat(fixed.shortPauseRewindSec).isAtMost(fixed.minRewindSec)
+        assertThat(fixed.fullRewindAfterSec).isGreaterThan(SmartRewind.FLOOR_SEC)
+        assertMonotonic(odd)
+
+        val negative = SmartRewind.Settings(shortPauseRewindSec = -1, minRewindSec = -3, maxRewindSec = -30)
+        assertThat(SmartRewind.rewindSeconds(1_000, negative)).isEqualTo(0.0)
+        assertThat(SmartRewind.rewindSeconds(3_600_000, negative)).isEqualTo(0.0)
     }
 
     @Test
@@ -63,19 +113,27 @@ class SmartRewindTest {
     @Test
     fun `disabling the feature rewinds nothing however long the pause`() {
         val off = SmartRewind.Settings(enabled = false)
+        assertThat(SmartRewind.rewindSeconds(1_000, off)).isEqualTo(0.0)
         assertThat(SmartRewind.rewindSeconds(24 * 3_600_000L, off)).isEqualTo(0.0)
     }
 
     @Test
-    fun `the hint stays quiet when nothing moved`() {
-        assertThat(SmartRewind.describe(5_000)).isNull()
+    fun `the notice stays quiet after a short pause and when nothing moved`() {
+        assertThat(SmartRewind.describe(1_000)).isNull()
+        assertThat(SmartRewind.describe(2_000)).isEqualTo("Rewound 3s")
         assertThat(SmartRewind.describe(3_600_000)).isEqualTo("Rewound 30s")
+        assertThat(SmartRewind.describe(3_600_000, SmartRewind.Settings(enabled = false))).isNull()
     }
 
-    @Test
-    fun `settings reject a nonsensical range`() {
-        runCatching { SmartRewind.Settings(minPauseSec = 60, fullRewindAfterSec = 30) }
-            .also { assertThat(it.isFailure).isTrue() }
+    private fun assertMonotonic(settings: SmartRewind.Settings) {
+        var previous = 0.0
+        var pauseMs = 0L
+        while (pauseMs < 8 * 3_600_000L) {
+            val current = SmartRewind.rewindSeconds(pauseMs, settings)
+            assertThat(current).isAtLeast(previous)
+            previous = current
+            pauseMs += if (pauseMs < 10_000) 100 else 5_000
+        }
     }
 }
 
@@ -139,14 +197,17 @@ class MediaButtonClassifierTest {
     }
 
     /**
-     * The bug this exists to prevent: a stream of glitch pairs must not accumulate any
-     * rewind at all. Each pair is under the floor individually, and must also not be
-     * mistaken for a long pause in aggregate.
+     * A stream of glitch pairs. Headset play and pause reach the player directly, so each
+     * pair is a real pause of a fraction of a second. Each costs the short-pause rewind and
+     * no more: never the curve, and never a long pause made of many short ones. With the
+     * short-pause rewind set to zero, a storm moves nothing.
      */
     @Test
-    fun `a storm of glitch pairs rewinds nothing`() {
+    fun `a storm of glitch pairs costs the short rewind each, and nothing when it is off`() {
         val classifier = MediaButtonClassifier()
-        var totalRewind = 0.0
+        var withDefault = 0.0
+        var withOff = 0.0
+        val off = SmartRewind.Settings(shortPauseRewindSec = 0)
         var now = 0L
 
         repeat(50) {
@@ -154,10 +215,12 @@ class MediaButtonClassifierTest {
             now += 100
             val intent = classifier.classify(MediaButton.PLAY, atMs = now, isPlaying = false)
             assertThat(intent).isEqualTo(MediaIntent.PauseGlitch)
-            totalRewind += SmartRewind.rewindSeconds(100)
+            withDefault += SmartRewind.rewindSeconds(100)
+            withOff += SmartRewind.rewindSeconds(100, off)
             now += 5_000
         }
 
-        assertThat(totalRewind).isEqualTo(0.0)
+        assertThat(withDefault).isEqualTo(50.0)
+        assertThat(withOff).isEqualTo(0.0)
     }
 }

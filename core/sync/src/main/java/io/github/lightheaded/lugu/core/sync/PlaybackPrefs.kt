@@ -15,6 +15,7 @@ import io.github.lightheaded.lugu.core.model.AutoPlay
 import io.github.lightheaded.lugu.core.model.AutoPlayDevice
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastTrim
+import io.github.lightheaded.lugu.core.model.SmartRewind
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -251,6 +252,50 @@ class PlaybackPrefs @Inject constructor(
         store.edit { it[PLAYER_PAGE] = page.coerceIn(0, 1) }
     }
 
+    suspend fun setResumeRewindEnabled(enabled: Boolean) {
+        store.edit { it[RESUME_REWIND_ENABLED] = enabled }
+    }
+
+    /**
+     * The four amounts of the rewind after a pause. Each write keeps the order that the
+     * curve needs: the short-pause rewind at most the minimum, the minimum at most the
+     * maximum. A choice that breaks the order moves the other value with it, so the screen
+     * never shows a minimum above the maximum.
+     */
+    suspend fun setShortPauseRewindSec(seconds: Int) {
+        store.edit { prefs ->
+            val value = seconds.coerceIn(0, MAX_REWIND_SEC)
+            prefs[RESUME_REWIND_SHORT] = value
+            val rewind = prefs.toPlayerSettings().resumeRewind
+            if (rewind.minRewindSec < value) prefs[RESUME_REWIND_MIN] = value
+            if (rewind.maxRewindSec < value) prefs[RESUME_REWIND_MAX] = value
+        }
+    }
+
+    suspend fun setMinRewindSec(seconds: Int) {
+        store.edit { prefs ->
+            val value = seconds.coerceIn(0, MAX_REWIND_SEC)
+            prefs[RESUME_REWIND_MIN] = value
+            val rewind = prefs.toPlayerSettings().resumeRewind
+            if (rewind.shortPauseRewindSec > value) prefs[RESUME_REWIND_SHORT] = value
+            if (rewind.maxRewindSec < value) prefs[RESUME_REWIND_MAX] = value
+        }
+    }
+
+    suspend fun setMaxRewindSec(seconds: Int) {
+        store.edit { prefs ->
+            val value = seconds.coerceIn(0, MAX_REWIND_SEC)
+            prefs[RESUME_REWIND_MAX] = value
+            val rewind = prefs.toPlayerSettings().resumeRewind
+            if (rewind.minRewindSec > value) prefs[RESUME_REWIND_MIN] = value
+            if (rewind.shortPauseRewindSec > value) prefs[RESUME_REWIND_SHORT] = value
+        }
+    }
+
+    suspend fun setFullRewindAfterSec(seconds: Int) {
+        store.edit { it[RESUME_REWIND_FULL_AFTER] = seconds.coerceIn(SmartRewind.FLOOR_SEC + 1, 24 * 60 * 60) }
+    }
+
     suspend fun setAnnounceSkips(enabled: Boolean) {
         store.edit { it[ANNOUNCE_SKIPS] = enabled }
     }
@@ -350,6 +395,13 @@ class PlaybackPrefs @Inject constructor(
             rewindOnWakeSec = this[SLEEP_REWIND] ?: DEFAULTS.sleep.rewindOnWakeSec,
             survivesPause = this[SLEEP_SURVIVES_PAUSE] ?: DEFAULTS.sleep.survivesPause,
         ),
+        resumeRewind = SmartRewind.Settings(
+            enabled = this[RESUME_REWIND_ENABLED] ?: DEFAULTS.resumeRewind.enabled,
+            shortPauseRewindSec = this[RESUME_REWIND_SHORT] ?: DEFAULTS.resumeRewind.shortPauseRewindSec,
+            minRewindSec = this[RESUME_REWIND_MIN] ?: DEFAULTS.resumeRewind.minRewindSec,
+            maxRewindSec = this[RESUME_REWIND_MAX] ?: DEFAULTS.resumeRewind.maxRewindSec,
+            fullRewindAfterSec = this[RESUME_REWIND_FULL_AFTER] ?: DEFAULTS.resumeRewind.fullRewindAfterSec,
+        ),
         route = RouteSettings(
             pauseOnDisconnect = this[PAUSE_ON_DISCONNECT] ?: DEFAULTS.route.pauseOnDisconnect,
             resumeOnHeadphones = this[RESUME_HEADPHONES] ?: DEFAULTS.route.resumeOnHeadphones,
@@ -441,5 +493,13 @@ class PlaybackPrefs @Inject constructor(
         val AUTO_PLAY_WAIT = intPreferencesKey("auto_play_wait_sec")
         val AUTO_PLAY_DEVICES = stringSetPreferencesKey("auto_play_devices")
         val PLAYER_PAGE = intPreferencesKey("player_page")
+        val RESUME_REWIND_ENABLED = booleanPreferencesKey("resume_rewind_enabled")
+        val RESUME_REWIND_SHORT = intPreferencesKey("resume_rewind_short_sec")
+        val RESUME_REWIND_MIN = intPreferencesKey("resume_rewind_min_sec")
+        val RESUME_REWIND_MAX = intPreferencesKey("resume_rewind_max_sec")
+        val RESUME_REWIND_FULL_AFTER = intPreferencesKey("resume_rewind_full_after_sec")
+
+        /** The longest rewind a setting may ask for. */
+        const val MAX_REWIND_SEC = 600
     }
 }

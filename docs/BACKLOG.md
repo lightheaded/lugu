@@ -153,7 +153,7 @@ the person who finds it will otherwise think it an oversight.
 | Notification custom seek actions | Ties in with the ordering item above |
 | Physical headset and car test matrix | The AVRCP thresholds are user-tunable by design as an escape hatch; the matrix doc does not exist |
 | Bookmarks on a podcast episode | Audiobookshelf addresses a bookmark by library item alone, so there is nowhere to put an episode's. Local-only bookmarks would be bookmarks that vanish on a new phone (server #884 asks for the same thing). Two surfaces hide a control for this reason now: the player screen and the car's bookmark button |
-| Configurable rewind-after-pause curve | Smart rewind scales with time away, which is the right shape; the thresholds are not adjustable. Upstream app#205, 20 comments of people disagreeing about the right number — which is itself the argument for making it a setting |
+| ~~Configurable rewind-after-pause curve~~ | **Done 13 December.** Settings → Rewind after a pause sets the short-pause rewind (1 s), the minimum (3 s at a 2 s pause), the maximum (30 s) and the pause that gets the maximum (1 h). A pause under 2 s now costs the short rewind too, at the maintainer's request ("even a short pause should have a scrollback"). Upstream app#205 has 20 comments of people disagreeing about the right number, which is why each one is a setting |
 
 ## M0 gaps still open
 

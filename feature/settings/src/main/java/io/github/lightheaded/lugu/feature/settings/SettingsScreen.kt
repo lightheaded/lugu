@@ -66,6 +66,7 @@ import io.github.lightheaded.lugu.core.model.AutoPlay
 import io.github.lightheaded.lugu.core.model.AutoPlayDevice
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastTrim
+import io.github.lightheaded.lugu.core.model.SmartRewind
 import io.github.lightheaded.lugu.core.model.WebClient
 import io.github.lightheaded.lugu.core.model.formatSpeed
 import io.github.lightheaded.lugu.core.sync.AudioSettings
@@ -75,8 +76,8 @@ import io.github.lightheaded.lugu.core.sync.NotificationPersistence
 import io.github.lightheaded.lugu.core.sync.PlayerSettings
 import io.github.lightheaded.lugu.core.sync.ShelfKind
 import io.github.lightheaded.lugu.core.sync.SleepSettings
-import io.github.lightheaded.lugu.core.sync.StartTab
 import io.github.lightheaded.lugu.core.sync.SpeedSettings
+import io.github.lightheaded.lugu.core.sync.StartTab
 import io.github.lightheaded.lugu.core.sync.StreamSettings
 import io.github.lightheaded.lugu.core.sync.TransportButton
 import io.github.lightheaded.lugu.core.ui.ReservedMessage
@@ -204,6 +205,7 @@ internal fun settingEntries(
     onOpenConnection: () -> Unit,
 ): List<SettingEntry> {
     val settings = state.settings
+    val rewind = settings.resumeRewind
     val downloads = state.downloads
     val queue = state.queue
     val library = state.library
@@ -353,6 +355,93 @@ internal fun settingEntries(
                 )
             },
         )
+
+        add(
+            SettingEntry(
+                id = "resume-rewind",
+                category = "Rewind after a pause",
+                title = "Rewind after a pause",
+                keywords = "smart rewind resume play again back seconds missed interruption pause",
+            ) {
+                SwitchRow(
+                    title = "Rewind after a pause",
+                    subtitle = "Play goes back a little, more after a longer pause, " +
+                        "so you hear the start of the sentence again",
+                    checked = rewind.enabled,
+                    onChange = viewModel::setResumeRewindEnabled,
+                )
+            },
+        )
+        if (rewind.enabled) {
+            add(
+                SettingEntry(
+                    id = "resume-rewind-short",
+                    category = "Rewind after a pause",
+                    title = "Short pause rewind",
+                    keywords = "smart rewind short pause blip headset glitch second resume back",
+                ) {
+                    ChoiceRow(
+                        title = "Short pause rewind",
+                        subtitle = "After a pause of less than 2 s. Off if a headset pauses by itself",
+                        options = SmartRewind.Settings.SHORT_PAUSE_CHOICES,
+                        selected = rewind.shortPauseRewindSec,
+                        format = { if (it == 0) "Off" else formatSeconds(it) },
+                        onSelect = viewModel::setShortPauseRewindSec,
+                    )
+                },
+            )
+            add(
+                SettingEntry(
+                    id = "resume-rewind-min",
+                    category = "Rewind after a pause",
+                    title = "Minimum rewind",
+                    keywords = "smart rewind minimum least smallest resume back seconds",
+                ) {
+                    ChoiceRow(
+                        title = "Minimum rewind",
+                        subtitle = "After a pause of 2 s. Longer pauses rewind more",
+                        options = SmartRewind.Settings.MIN_CHOICES,
+                        selected = rewind.minRewindSec,
+                        format = ::formatSeconds,
+                        onSelect = viewModel::setMinRewindSec,
+                    )
+                },
+            )
+            add(
+                SettingEntry(
+                    id = "resume-rewind-max",
+                    category = "Rewind after a pause",
+                    title = "Maximum rewind",
+                    keywords = "smart rewind maximum most largest resume back seconds long pause",
+                ) {
+                    ChoiceRow(
+                        title = "Maximum rewind",
+                        subtitle = "After the longest pauses. Never less than the minimum",
+                        options = SmartRewind.Settings.MAX_CHOICES,
+                        selected = rewind.maxRewindSec,
+                        format = ::formatSeconds,
+                        onSelect = viewModel::setMaxRewindSec,
+                    )
+                },
+            )
+            add(
+                SettingEntry(
+                    id = "resume-rewind-full-after",
+                    category = "Rewind after a pause",
+                    title = "Full rewind after",
+                    keywords = "smart rewind full maximum pause length hour minutes long",
+                ) {
+                    ChoiceRow(
+                        title = "Full rewind after",
+                        subtitle = "A pause this long, or longer, gets the maximum rewind",
+                        options = SmartRewind.Settings.FULL_AFTER_CHOICES,
+                        selected = rewind.fullRewindAfterSec,
+                        format = ::formatPauseLength,
+                        onSelect = viewModel::setFullRewindAfterSec,
+                    )
+                },
+            )
+        }
 
         add(
             SettingEntry(
@@ -1886,6 +1975,10 @@ internal fun formatRetainedAudio(megabytes: Int): String = when {
  */
 internal fun formatSeconds(seconds: Int): String =
     if (seconds >= 60 && seconds % 60 == 0) "${seconds / 60} min" else "$seconds s"
+
+/** "15 min", "1 h", "2 h": a pause length, which runs to hours. */
+internal fun formatPauseLength(seconds: Int): String =
+    if (seconds >= 3_600 && seconds % 3_600 == 0) "${seconds / 3_600} h" else formatSeconds(seconds)
 
 /** "After a week" rather than "After 7d" — a setting should read like a sentence. */
 internal fun formatAutoDeleteDelay(days: Int): String = when (days) {

@@ -3,6 +3,7 @@ package io.github.lightheaded.lugu.core.sync
 import io.github.lightheaded.lugu.core.model.AutoPlay
 import io.github.lightheaded.lugu.core.model.AutoPlayDevice
 import io.github.lightheaded.lugu.core.model.PodcastTrim
+import io.github.lightheaded.lugu.core.model.SmartRewind
 
 /** A button that can appear in the player, the notification, or both. */
 enum class TransportButton(val id: String, val label: String) {
@@ -328,6 +329,8 @@ data class PlayerSettings(
     val noticeSeconds: Int = 10,
     val audio: AudioSettings = AudioSettings(),
     val sleep: SleepSettings = SleepSettings(),
+    /** How far back playback starts after a pause: see [SmartRewind]. */
+    val resumeRewind: SmartRewind.Settings = SmartRewind.Settings(),
     val route: RouteSettings = RouteSettings(),
     val autoPlay: AutoPlaySettings = AutoPlaySettings(),
     val skip: SkipSettings = SkipSettings(),

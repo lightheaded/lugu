@@ -73,7 +73,7 @@ Single `MediaLibraryService` hosting ExoPlayer — one brain serving app UI, not
 - **Exact seek**: direct-play original files whenever the device decodes them (byte-range = sample-accurate); `SeekParameters.EXACT`; HLS transcode only as codec fallback, with our own absolute-position bookkeeping.
 - **Headset/AVRCP correctness**:
   - Media button events debounced/classified: pause+play pairs within a threshold are treated as a single pause glitch, never as pause→rewind→play (official app's #1048).
-  - Smart rewind computed *once at resume* from wall-clock pause duration (0s under 30s pause, scaling to configurable max after hours), applied atomically with the play command, visible in UI ("rewound 15s").
+  - Smart rewind computed *once at resume* from wall-clock pause duration (1s under a 2s pause, then 3s rising to 30s at an hour; each amount is a setting), applied atomically with the play command, visible in UI ("rewound 15s").
   - Seek-back from any surface applies optimistically to the reported position instantly; serialized seek queue so rapid presses accumulate deterministically (3× skip-back = exactly 3×10s).
 - **Chapters**: normalize server chapters (sort by `start` — server bug #3007), fall back to Media3 1.11 embedded-chapter extraction, fall back to synthetic chapters every N minutes. Chapter-relative and absolute time display everywhere.
 - **Audio pipeline**: Sonic speed (0.5–3.5x, 0.05 steps), `SilenceSkippingAudioProcessor`, volume boost; **per-book speed memory** (local, since server has no field), optional per-narrator/per-library defaults.

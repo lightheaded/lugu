@@ -152,6 +152,7 @@ class SettingsBehaviourTest {
         assertThat(entries.map { it.category }.distinct()).containsExactly(
             "Speed",
             "Skipping and buttons",
+            "Rewind after a pause",
             "Sleep timer",
             "Sound",
             "Up next",
@@ -166,6 +167,34 @@ class SettingsBehaviourTest {
             "About",
         ).inOrder()
         assertThat(entries.map { it.id }).containsAtLeast("speed-podcast-default", "sleep-extend")
+    }
+
+    @Test
+    fun `the rewind after a pause has its four amounts, and search finds them`() {
+        val entries = declaredEntries(SettingsUiState())
+        val ids = entries.map { it.id }
+
+        assertThat(ids).containsAtLeast(
+            "resume-rewind",
+            "resume-rewind-short",
+            "resume-rewind-min",
+            "resume-rewind-max",
+            "resume-rewind-full-after",
+        ).inOrder()
+        assertThat(SettingsIndex.filter(entries, "short pause").map { it.id }).contains("resume-rewind-short")
+        assertThat(SettingsIndex.filter(entries, "minimum rewind").map { it.id }).contains("resume-rewind-min")
+        assertThat(SettingsIndex.filter(entries, "maximum rewind").map { it.id }).contains("resume-rewind-max")
+        assertThat(SettingsIndex.filter(entries, "full rewind").map { it.id }).contains("resume-rewind-full-after")
+        assertThat(SettingsIndex.filter(entries, "smart rewind").map { it.id }).contains("resume-rewind")
+    }
+
+    @Test
+    fun `with the rewind off, only its switch is left`() {
+        val off = PlayerSettings().let { it.copy(resumeRewind = it.resumeRewind.copy(enabled = false)) }
+        val ids = declaredEntries(SettingsUiState(settings = off)).map { it.id }
+
+        assertThat(ids).contains("resume-rewind")
+        assertThat(ids).containsNoneOf("resume-rewind-short", "resume-rewind-min", "resume-rewind-max", "resume-rewind-full-after")
     }
 
     /** The time stays: the sleep sheet's Add chip uses it with shake off too. */

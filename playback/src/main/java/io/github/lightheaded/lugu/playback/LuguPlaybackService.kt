@@ -289,6 +289,11 @@ class LuguPlaybackService : MediaLibraryService() {
      * Wall clock at which playback last paused, used to size the smart rewind. Kept
      * here rather than in the classifier because a pause can also come from audio
      * focus loss or a Bluetooth disconnect, not just a button.
+     *
+     * Only a real pause sets it: the listener's, or a call or other app taking the sound
+     * (see [isRealPause]). A stall to buffer, a seek and the end of a track also stop
+     * playback for a moment, and nothing was missed then. Now that even a short pause
+     * rewinds a second, counting those would take a second off every skip and every seek.
      */
     private var pausedAtWallClockMs: Long? = null
     private val buttonClassifier = MediaButtonClassifier()
@@ -2014,12 +2019,21 @@ class LuguPlaybackService : MediaLibraryService() {
     }
 
     /**
+     * Whether playback stopped because somebody or something paused it, and not to buffer,
+     * to seek, or at the end of a track. A call or another app that takes the sound is a
+     * suppression with `playWhenReady` still on, and counts: the listener missed that part.
+     */
+    private fun isRealPause(): Boolean =
+        !player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
+    /**
      * Applies the rewind, once, at the moment playback resumes.
      *
      * Doing it here rather than at pause time is the whole point: rewinding on pause
      * makes the stored position drift backwards on every pause, which is how a book
      * ends up minutes out of place (app #1147, #622). Computed from the real pause
-     * duration, so a headset stutter moves nothing.
+     * duration and the listener's own settings, so a headset stutter costs the short-pause
+     * rewind at most (a second by default, nothing when it is set to zero).
      *
      * Two corrections can be owed at once — the smart rewind for the length of the pause,
      * and the sleep timer's own rewind for the part that was slept through. They answer
@@ -2034,7 +2048,8 @@ class LuguPlaybackService : MediaLibraryService() {
         pausedAtWallClockMs = null
 
         val pausedForMs = pausedAt?.let { System.currentTimeMillis() - it } ?: 0L
-        val smartRewindSec = SmartRewind.rewindSeconds(pausedForMs)
+        val rewindSettings = currentSettings.resumeRewind
+        val smartRewindSec = SmartRewind.rewindSeconds(pausedForMs, rewindSettings)
         val rewindSec = maxOf(smartRewindSec, sleepRewindSec ?: 0.0)
         if (rewindSec <= 0.0) return
 
@@ -2049,7 +2064,7 @@ class LuguPlaybackService : MediaLibraryService() {
         val notice = if (sleepRewindSec != null && sleepRewindSec >= smartRewindSec) {
             "Rewound ${rewindSec.roundToInt()}s from where you fell asleep"
         } else {
-            SmartRewind.describe(pausedForMs)
+            SmartRewind.describe(pausedForMs, rewindSettings)
         }
         stateHolder.setRewindNotice(notice)
     }
@@ -2077,6 +2092,9 @@ class LuguPlaybackService : MediaLibraryService() {
          * `isPlaying` also turns off while the stream buffers, and nobody paused then.
          */
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // A pause pressed while the stream buffers: isPlaying was already off, so
+            // onIsPlayingChanged does not come, and the pause starts here.
+            if (!playWhenReady && pausedAtWallClockMs == null) pausedAtWallClockMs = System.currentTimeMillis()
             val cause = pauseCause?.takeIf { !playWhenReady }
             val event = if (cause != null) cause.event else PlaybackEvents.forPlayWhenReady(playWhenReady, reason)
             if (event != null) recordPlaybackEvent(event)
@@ -2087,7 +2105,7 @@ class LuguPlaybackService : MediaLibraryService() {
             buttonClassifier.onPlaybackStateChanged(isPlaying, now)
             if (!isPlaying) {
                 lastTickWallClockMs = 0L
-                pausedAtWallClockMs = now
+                if (isRealPause()) pausedAtWallClockMs = now
                 // The write starts the push itself, once it is in the outbox.
                 persistPosition(reason = "pause")
                 applySleepTimerPauseRule()
@@ -2170,6 +2188,9 @@ class LuguPlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Another item: the pause belonged to the one before. A book that starts, or
+            // the next one in a series, starts where it was asked to and is not rewound.
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) pausedAtWallClockMs = null
             persistPosition(reason = "transition")
         }
 
