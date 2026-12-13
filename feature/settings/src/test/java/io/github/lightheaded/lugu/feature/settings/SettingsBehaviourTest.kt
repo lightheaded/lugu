@@ -170,18 +170,21 @@ class SettingsBehaviourTest {
     }
 
     @Test
-    fun `the rewind after a pause has its four amounts, and search finds them`() {
+    fun `the rewind after a pause has its five amounts, and search finds them`() {
         val entries = declaredEntries(SettingsUiState())
         val ids = entries.map { it.id }
 
         assertThat(ids).containsAtLeast(
             "resume-rewind",
+            "resume-rewind-short-under",
             "resume-rewind-short",
             "resume-rewind-min",
             "resume-rewind-max",
             "resume-rewind-full-after",
         ).inOrder()
         assertThat(SettingsIndex.filter(entries, "short pause").map { it.id }).contains("resume-rewind-short")
+        assertThat(SettingsIndex.filter(entries, "pause length").map { it.id }).contains("resume-rewind-short-under")
+        assertThat(SettingsIndex.filter(entries, "threshold").map { it.id }).contains("resume-rewind-short-under")
         assertThat(SettingsIndex.filter(entries, "minimum rewind").map { it.id }).contains("resume-rewind-min")
         assertThat(SettingsIndex.filter(entries, "maximum rewind").map { it.id }).contains("resume-rewind-max")
         assertThat(SettingsIndex.filter(entries, "full rewind").map { it.id }).contains("resume-rewind-full-after")

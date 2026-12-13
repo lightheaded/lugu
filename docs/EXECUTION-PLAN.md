@@ -80,7 +80,7 @@ Key dependencies: media3 (exoplayer, session, ui-compose, datasource-okhttp; cas
 
 - Chapters: normalized server chapters → Media3 1.11 embedded extraction fallback → synthetic N-minute fallback; prev/next; chapter-relative + absolute time display.
 - Pipeline: Sonic speed 0.5–3.5× (0.05 steps) with **per-book memory** (client-side; server has no field), `SilenceSkippingAudioProcessor` toggle, volume boost.
-- **Smart rewind**: computed once at resume from wall-clock pause duration (1 s under a 2 s pause, then 3 s rising on a log curve to 30 s at 1 h; all four amounts are settings), applied atomically with play, shown in UI.
+- **Smart rewind**: computed once at resume from wall-clock pause duration (1 s under a 2 s pause, then 3 s rising on a log curve to 30 s at 1 h; all five amounts are settings, with fractions under one second), applied atomically with play, shown in UI.
 - **AVRCP debounce**: classify media-button sequences; pause+play inside threshold = pause glitch, never a rewind trigger. Regression-test with synthesized KeyEvent sequences — this is the flagship headset gripe (official app #1048).
 - Serialized seek queue: rapid presses accumulate deterministically; optimistic position updates.
 - Sleep timer: durations + end-of-chapter (re-arms across chapter skips), shake-to-extend with sensitivity setting, fade-out, rewind-on-wake. Reference Voice's implementation (GPL-compatible).

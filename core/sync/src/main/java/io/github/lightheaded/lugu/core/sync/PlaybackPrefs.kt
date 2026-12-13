@@ -2,6 +2,7 @@ package io.github.lightheaded.lugu.core.sync
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -257,43 +258,69 @@ class PlaybackPrefs @Inject constructor(
     }
 
     /**
-     * The four amounts of the rewind after a pause. Each write keeps the order that the
-     * curve needs: the short-pause rewind at most the minimum, the minimum at most the
-     * maximum. A choice that breaks the order moves the other value with it, so the screen
-     * never shows a minimum above the maximum.
+     * The amounts of the rewind after a pause, in milliseconds. Each write keeps the order
+     * that the curve needs: the short-pause rewind at most the minimum, the minimum at most
+     * the maximum. A choice that breaks the order moves the other value with it, so the
+     * screen never shows a minimum above the maximum. Each value goes through
+     * [SmartRewind.snapMs] first: fractions under one second, whole seconds above.
      */
-    suspend fun setShortPauseRewindSec(seconds: Int) {
+    suspend fun setShortPauseRewindMs(ms: Int) {
         store.edit { prefs ->
-            val value = seconds.coerceIn(0, MAX_REWIND_SEC)
-            prefs[RESUME_REWIND_SHORT] = value
-            val rewind = prefs.toPlayerSettings().resumeRewind
-            if (rewind.minRewindSec < value) prefs[RESUME_REWIND_MIN] = value
-            if (rewind.maxRewindSec < value) prefs[RESUME_REWIND_MAX] = value
+            prefs.adoptOldRewindKeys()
+            val value = SmartRewind.snapMs(ms.coerceIn(0, MAX_REWIND_MS))
+            prefs[ResumeRewindKeys.SHORT_MS] = value
+            val rewind = prefs.resumeRewindSettings()
+            if (rewind.minRewindMs < value) prefs[ResumeRewindKeys.MIN_MS] = value
+            if (rewind.maxRewindMs < value) prefs[ResumeRewindKeys.MAX_MS] = value
         }
     }
 
-    suspend fun setMinRewindSec(seconds: Int) {
+    suspend fun setMinRewindMs(ms: Int) {
         store.edit { prefs ->
-            val value = seconds.coerceIn(0, MAX_REWIND_SEC)
-            prefs[RESUME_REWIND_MIN] = value
-            val rewind = prefs.toPlayerSettings().resumeRewind
-            if (rewind.shortPauseRewindSec > value) prefs[RESUME_REWIND_SHORT] = value
-            if (rewind.maxRewindSec < value) prefs[RESUME_REWIND_MAX] = value
+            prefs.adoptOldRewindKeys()
+            val value = SmartRewind.snapMs(ms.coerceIn(0, MAX_REWIND_MS))
+            prefs[ResumeRewindKeys.MIN_MS] = value
+            val rewind = prefs.resumeRewindSettings()
+            if (rewind.shortPauseRewindMs > value) prefs[ResumeRewindKeys.SHORT_MS] = value
+            if (rewind.maxRewindMs < value) prefs[ResumeRewindKeys.MAX_MS] = value
         }
     }
 
-    suspend fun setMaxRewindSec(seconds: Int) {
+    suspend fun setMaxRewindMs(ms: Int) {
         store.edit { prefs ->
-            val value = seconds.coerceIn(0, MAX_REWIND_SEC)
-            prefs[RESUME_REWIND_MAX] = value
-            val rewind = prefs.toPlayerSettings().resumeRewind
-            if (rewind.minRewindSec > value) prefs[RESUME_REWIND_MIN] = value
-            if (rewind.shortPauseRewindSec > value) prefs[RESUME_REWIND_SHORT] = value
+            prefs.adoptOldRewindKeys()
+            val value = SmartRewind.snapMs(ms.coerceIn(0, MAX_REWIND_MS))
+            prefs[ResumeRewindKeys.MAX_MS] = value
+            val rewind = prefs.resumeRewindSettings()
+            if (rewind.minRewindMs > value) prefs[ResumeRewindKeys.MIN_MS] = value
+            if (rewind.shortPauseRewindMs > value) prefs[ResumeRewindKeys.SHORT_MS] = value
         }
     }
 
-    suspend fun setFullRewindAfterSec(seconds: Int) {
-        store.edit { it[RESUME_REWIND_FULL_AFTER] = seconds.coerceIn(SmartRewind.FLOOR_SEC + 1, 24 * 60 * 60) }
+    /**
+     * How short a pause must be to count as short. It stays at least a second under the
+     * pause that gets the full rewind, so the curve between them always has room.
+     */
+    suspend fun setShortPauseUnderMs(ms: Int) {
+        store.edit { prefs ->
+            prefs.adoptOldRewindKeys()
+            val fullAfter = prefs.resumeRewindSettings().fullRewindAfterMs
+            val top = minOf(SmartRewind.MAX_SHORT_PAUSE_UNDER_MS, fullAfter - 1_000)
+            prefs[ResumeRewindKeys.SHORT_UNDER_MS] =
+                SmartRewind.snapMs(ms).coerceIn(SmartRewind.MIN_SHORT_PAUSE_UNDER_MS, top)
+        }
+    }
+
+    /**
+     * The pause that gets the full rewind. Its choices are whole minutes, so it keeps its
+     * key in whole seconds. It stays at least a second above the short-pause length.
+     */
+    suspend fun setFullRewindAfterMs(ms: Int) {
+        store.edit { prefs ->
+            val under = prefs.resumeRewindSettings().shortPauseUnderMs
+            val lowest = (under + 1_000 + 999) / 1_000
+            prefs[ResumeRewindKeys.FULL_AFTER_SEC] = (ms / 1_000).coerceIn(lowest, 24 * 60 * 60)
+        }
     }
 
     suspend fun setAnnounceSkips(enabled: Boolean) {
@@ -395,12 +422,8 @@ class PlaybackPrefs @Inject constructor(
             rewindOnWakeSec = this[SLEEP_REWIND] ?: DEFAULTS.sleep.rewindOnWakeSec,
             survivesPause = this[SLEEP_SURVIVES_PAUSE] ?: DEFAULTS.sleep.survivesPause,
         ),
-        resumeRewind = SmartRewind.Settings(
+        resumeRewind = resumeRewindSettings().copy(
             enabled = this[RESUME_REWIND_ENABLED] ?: DEFAULTS.resumeRewind.enabled,
-            shortPauseRewindSec = this[RESUME_REWIND_SHORT] ?: DEFAULTS.resumeRewind.shortPauseRewindSec,
-            minRewindSec = this[RESUME_REWIND_MIN] ?: DEFAULTS.resumeRewind.minRewindSec,
-            maxRewindSec = this[RESUME_REWIND_MAX] ?: DEFAULTS.resumeRewind.maxRewindSec,
-            fullRewindAfterSec = this[RESUME_REWIND_FULL_AFTER] ?: DEFAULTS.resumeRewind.fullRewindAfterSec,
         ),
         route = RouteSettings(
             pauseOnDisconnect = this[PAUSE_ON_DISCONNECT] ?: DEFAULTS.route.pauseOnDisconnect,
@@ -494,12 +517,59 @@ class PlaybackPrefs @Inject constructor(
         val AUTO_PLAY_DEVICES = stringSetPreferencesKey("auto_play_devices")
         val PLAYER_PAGE = intPreferencesKey("player_page")
         val RESUME_REWIND_ENABLED = booleanPreferencesKey("resume_rewind_enabled")
-        val RESUME_REWIND_SHORT = intPreferencesKey("resume_rewind_short_sec")
-        val RESUME_REWIND_MIN = intPreferencesKey("resume_rewind_min_sec")
-        val RESUME_REWIND_MAX = intPreferencesKey("resume_rewind_max_sec")
-        val RESUME_REWIND_FULL_AFTER = intPreferencesKey("resume_rewind_full_after_sec")
 
-        /** The longest rewind a setting may ask for. */
-        const val MAX_REWIND_SEC = 600
+        /** The longest rewind a setting may ask for: ten minutes. */
+        const val MAX_REWIND_MS = 600_000
+    }
+}
+
+/**
+ * The keys of the rewind amounts. The first release kept them in whole seconds under the
+ * `_sec` keys. Fractions need milliseconds, so the amounts moved to the `_ms` keys. The
+ * pause that gets the full rewind has whole-minute choices only and stays in seconds.
+ */
+internal object ResumeRewindKeys {
+    val SHORT_MS = intPreferencesKey("resume_rewind_short_ms")
+    val MIN_MS = intPreferencesKey("resume_rewind_min_ms")
+    val MAX_MS = intPreferencesKey("resume_rewind_max_ms")
+    val SHORT_UNDER_MS = intPreferencesKey("resume_rewind_short_under_ms")
+    val FULL_AFTER_SEC = intPreferencesKey("resume_rewind_full_after_sec")
+
+    val OLD_SHORT_SEC = intPreferencesKey("resume_rewind_short_sec")
+    val OLD_MIN_SEC = intPreferencesKey("resume_rewind_min_sec")
+    val OLD_MAX_SEC = intPreferencesKey("resume_rewind_max_sec")
+
+    /** Each new key with the old key that a listener's earlier choice may still be in. */
+    val MOVED = listOf(SHORT_MS to OLD_SHORT_SEC, MIN_MS to OLD_MIN_SEC, MAX_MS to OLD_MAX_SEC)
+}
+
+/**
+ * The rewind amounts from [Preferences], without the switch. A new `_ms` key wins. Without
+ * one, an old `_sec` key from the first release counts, times 1000, so that a choice made
+ * before the move survives it. Without either, the default.
+ */
+internal fun Preferences.resumeRewindSettings(): SmartRewind.Settings {
+    val defaults = SmartRewind.Settings()
+    fun amount(new: Preferences.Key<Int>, old: Preferences.Key<Int>, default: Int): Int =
+        this[new] ?: this[old]?.let { it * 1_000 } ?: default
+    return SmartRewind.Settings(
+        shortPauseRewindMs = amount(ResumeRewindKeys.SHORT_MS, ResumeRewindKeys.OLD_SHORT_SEC, defaults.shortPauseRewindMs),
+        minRewindMs = amount(ResumeRewindKeys.MIN_MS, ResumeRewindKeys.OLD_MIN_SEC, defaults.minRewindMs),
+        maxRewindMs = amount(ResumeRewindKeys.MAX_MS, ResumeRewindKeys.OLD_MAX_SEC, defaults.maxRewindMs),
+        shortPauseUnderMs = this[ResumeRewindKeys.SHORT_UNDER_MS] ?: defaults.shortPauseUnderMs,
+        fullRewindAfterMs = this[ResumeRewindKeys.FULL_AFTER_SEC]?.let { it * 1_000 } ?: defaults.fullRewindAfterMs,
+    )
+}
+
+/**
+ * Moves each old `_sec` amount to its `_ms` key, once, and removes the old key. A value
+ * that is already under the new key wins. Each rewind setter calls this first, so that a
+ * write to one amount never leaves an older one behind in the old key alone.
+ */
+internal fun MutablePreferences.adoptOldRewindKeys() {
+    ResumeRewindKeys.MOVED.forEach { (new, old) ->
+        val seconds = this[old] ?: return@forEach
+        if (this[new] == null) this[new] = seconds * 1_000
+        remove(old)
     }
 }

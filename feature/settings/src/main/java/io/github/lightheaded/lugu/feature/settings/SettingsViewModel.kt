@@ -402,13 +402,15 @@ class SettingsViewModel @Inject constructor(
 
     fun setResumeRewindEnabled(enabled: Boolean) = viewModelScope.launch { prefs.setResumeRewindEnabled(enabled) }
 
-    fun setShortPauseRewindSec(seconds: Int) = viewModelScope.launch { prefs.setShortPauseRewindSec(seconds) }
+    fun setShortPauseRewindMs(ms: Int) = viewModelScope.launch { prefs.setShortPauseRewindMs(ms) }
 
-    fun setMinRewindSec(seconds: Int) = viewModelScope.launch { prefs.setMinRewindSec(seconds) }
+    fun setMinRewindMs(ms: Int) = viewModelScope.launch { prefs.setMinRewindMs(ms) }
 
-    fun setMaxRewindSec(seconds: Int) = viewModelScope.launch { prefs.setMaxRewindSec(seconds) }
+    fun setMaxRewindMs(ms: Int) = viewModelScope.launch { prefs.setMaxRewindMs(ms) }
 
-    fun setFullRewindAfterSec(seconds: Int) = viewModelScope.launch { prefs.setFullRewindAfterSec(seconds) }
+    fun setShortPauseUnderMs(ms: Int) = viewModelScope.launch { prefs.setShortPauseUnderMs(ms) }
+
+    fun setFullRewindAfterMs(ms: Int) = viewModelScope.launch { prefs.setFullRewindAfterMs(ms) }
 
     fun setPauseOnDisconnect(enabled: Boolean) = viewModelScope.launch { prefs.setPauseOnDisconnect(enabled) }
 

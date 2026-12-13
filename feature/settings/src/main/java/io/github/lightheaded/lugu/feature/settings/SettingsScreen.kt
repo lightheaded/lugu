@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -49,15 +52,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -373,6 +381,24 @@ internal fun settingEntries(
             },
         )
         if (rewind.enabled) {
+            val shortPause = formatMillis(rewind.shortPauseUnderMs)
+            add(
+                SettingEntry(
+                    id = "resume-rewind-short-under",
+                    category = "Rewind after a pause",
+                    title = "Short pause",
+                    keywords = "smart rewind short pause length threshold under seconds headset blip",
+                ) {
+                    AmountRow(
+                        title = "Short pause",
+                        subtitle = "A pause shorter than this gets the short pause rewind",
+                        presets = SmartRewind.Settings.SHORT_PAUSE_UNDER_CHOICES,
+                        selected = rewind.shortPauseUnderMs,
+                        range = SmartRewind.MIN_SHORT_PAUSE_UNDER_MS..SmartRewind.MAX_SHORT_PAUSE_UNDER_MS,
+                        onSelect = viewModel::setShortPauseUnderMs,
+                    )
+                },
+            )
             add(
                 SettingEntry(
                     id = "resume-rewind-short",
@@ -380,13 +406,14 @@ internal fun settingEntries(
                     title = "Short pause rewind",
                     keywords = "smart rewind short pause blip headset glitch second resume back",
                 ) {
-                    ChoiceRow(
+                    AmountRow(
                         title = "Short pause rewind",
-                        subtitle = "After a pause of less than 2 s. Off if a headset pauses by itself",
-                        options = SmartRewind.Settings.SHORT_PAUSE_CHOICES,
-                        selected = rewind.shortPauseRewindSec,
-                        format = { if (it == 0) "Off" else formatSeconds(it) },
-                        onSelect = viewModel::setShortPauseRewindSec,
+                        subtitle = "After a pause of less than $shortPause. Off if a headset pauses by itself",
+                        presets = SmartRewind.Settings.SHORT_PAUSE_CHOICES,
+                        selected = rewind.shortPauseRewindMs,
+                        range = 0..MAX_TYPED_REWIND_MS,
+                        offAtZero = true,
+                        onSelect = viewModel::setShortPauseRewindMs,
                     )
                 },
             )
@@ -397,13 +424,13 @@ internal fun settingEntries(
                     title = "Minimum rewind",
                     keywords = "smart rewind minimum least smallest resume back seconds",
                 ) {
-                    ChoiceRow(
+                    AmountRow(
                         title = "Minimum rewind",
-                        subtitle = "After a pause of 2 s. Longer pauses rewind more",
-                        options = SmartRewind.Settings.MIN_CHOICES,
-                        selected = rewind.minRewindSec,
-                        format = ::formatSeconds,
-                        onSelect = viewModel::setMinRewindSec,
+                        subtitle = "After a pause of $shortPause. Longer pauses rewind more",
+                        presets = SmartRewind.Settings.MIN_CHOICES,
+                        selected = rewind.minRewindMs,
+                        range = 0..MAX_TYPED_REWIND_MS,
+                        onSelect = viewModel::setMinRewindMs,
                     )
                 },
             )
@@ -414,13 +441,13 @@ internal fun settingEntries(
                     title = "Maximum rewind",
                     keywords = "smart rewind maximum most largest resume back seconds long pause",
                 ) {
-                    ChoiceRow(
+                    AmountRow(
                         title = "Maximum rewind",
                         subtitle = "After the longest pauses. Never less than the minimum",
-                        options = SmartRewind.Settings.MAX_CHOICES,
-                        selected = rewind.maxRewindSec,
-                        format = ::formatSeconds,
-                        onSelect = viewModel::setMaxRewindSec,
+                        presets = SmartRewind.Settings.MAX_CHOICES,
+                        selected = rewind.maxRewindMs,
+                        range = 0..MAX_TYPED_REWIND_MS,
+                        onSelect = viewModel::setMaxRewindMs,
                     )
                 },
             )
@@ -435,9 +462,9 @@ internal fun settingEntries(
                         title = "Full rewind after",
                         subtitle = "A pause this long, or longer, gets the maximum rewind",
                         options = SmartRewind.Settings.FULL_AFTER_CHOICES,
-                        selected = rewind.fullRewindAfterSec,
-                        format = ::formatPauseLength,
-                        onSelect = viewModel::setFullRewindAfterSec,
+                        selected = rewind.fullRewindAfterMs,
+                        format = { formatPauseLength(it / 1_000) },
+                        onSelect = viewModel::setFullRewindAfterMs,
                     )
                 },
             )
@@ -1474,6 +1501,101 @@ private fun <T> ChoiceRow(
     }
 }
 
+/**
+ * An amount in seconds: preset chips and a field for any other value, in one row. The chip
+ * that matches the field is selected, also while the listener types. A typed value is saved
+ * on Done or when the field loses focus, never on each key: "0" on the way to "0.25" would
+ * otherwise save Off, and on the minimum it would push the short rewind down with it.
+ *
+ * The field accepts "0.5" and "0,5". Under one second it keeps two decimals, from one second
+ * up whole seconds ([SmartRewind.snapMs]). A value out of range clamps. Text that is not a
+ * number is not saved, and says so in reserved space under the field, so nothing below moves.
+ */
+@Composable
+private fun AmountRow(
+    title: String,
+    subtitle: String?,
+    presets: List<Int>,
+    selected: Int,
+    range: IntRange,
+    onSelect: (Int) -> Unit,
+    offAtZero: Boolean = false,
+) {
+    // The field's own text, fed by the field alone. A new stored value (a chip, a typed
+    // value after snapping, or a push from another row) starts it again.
+    var text by rememberSaveable(selected) { mutableStateOf(SmartRewind.formatSecondsText(selected)) }
+    var message by remember(selected) { mutableStateOf<String?>(null) }
+    var focused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val shown = readTypedAmount(text, range) ?: selected
+    val label: (Int) -> String = { if (offAtZero && it == 0) "Off" else formatMillis(it) }
+
+    fun commit() {
+        val value = readTypedAmount(text, range)
+        if (value == null) {
+            message = "Type a number of seconds, for example 0.5 or 2"
+            return
+        }
+        message = null
+        if (value != selected) onSelect(value) else text = SmartRewind.formatSecondsText(value)
+    }
+
+    Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        subtitle?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            presets.forEach { option ->
+                val chip = label(option)
+                FilterChip(
+                    selected = option == shown,
+                    onClick = {
+                        text = SmartRewind.formatSecondsText(option)
+                        message = null
+                        onSelect(option)
+                    },
+                    label = { Text(chip, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.semantics { contentDescription = "$title, $chip" },
+                )
+            }
+        }
+        OutlinedTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                message = null
+            },
+            label = { Text("Other amount") },
+            suffix = { Text("s") },
+            singleLine = true,
+            isError = message != null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                commit()
+                focusManager.clearFocus()
+            }),
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .width(180.dp)
+                .semantics { contentDescription = "$title, other amount in seconds" }
+                .onFocusChanged { state ->
+                    if (focused && !state.isFocused) commit()
+                    focused = state.isFocused
+                },
+        )
+        ReservedMessage(message = message, lines = 1, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
 @Composable
 private fun ButtonPicker(
     title: String,
@@ -1975,6 +2097,25 @@ internal fun formatRetainedAudio(megabytes: Int): String = when {
  */
 internal fun formatSeconds(seconds: Int): String =
     if (seconds >= 60 && seconds % 60 == 0) "${seconds / 60} min" else "$seconds s"
+
+/**
+ * An amount in milliseconds on a chip: "0.25 s", "0.5 s", "1 s", "30 s", "2 min". Fractions
+ * only under a second, because [SmartRewind.snapMs] keeps whole seconds above it. Whole
+ * seconds take [formatSeconds], so whole minutes read as minutes there too.
+ */
+internal fun formatMillis(ms: Int): String =
+    if (ms % 1_000 == 0) formatSeconds(ms / 1_000) else "${SmartRewind.formatSecondsText(ms)} s"
+
+/** The longest rewind that the text field accepts: ten minutes, as the store allows. */
+internal const val MAX_TYPED_REWIND_MS = 600_000
+
+/**
+ * What a typed amount becomes: the snapped and clamped milliseconds, or null when the text
+ * is not a number. Out of range is not an error: it clamps, and the field then shows the
+ * value that was kept.
+ */
+internal fun readTypedAmount(text: String, range: IntRange): Int? =
+    SmartRewind.parseSecondsInput(text)?.let { SmartRewind.snapMs(it.coerceIn(range)) }
 
 /** "15 min", "1 h", "2 h": a pause length, which runs to hours. */
 internal fun formatPauseLength(seconds: Int): String =
