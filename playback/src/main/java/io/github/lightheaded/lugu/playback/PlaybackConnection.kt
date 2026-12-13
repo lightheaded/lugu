@@ -608,17 +608,29 @@ class PlaybackConnection @Inject constructor(
             if (!player.playWhenReady) player.play()
 
             while (true) {
+                // One clock for the pace and for the countdown on screen: see ScanJump.atMs.
+                val jumpAt = android.os.SystemClock.elapsedRealtime()
                 val next = ScanPlan.nextTarget(target, forward, scanSpeed.stepSec, context.durationSec)
                 if (next == null) {
-                    _scanJumps.tryEmit(ScanJump(forward, stepSec = 0.0, totalSec = target - origin, atEdge = true))
+                    _scanJumps.tryEmit(
+                        ScanJump(forward, stepSec = 0.0, totalSec = target - origin, atEdge = true, atMs = jumpAt),
+                    )
                     break
                 }
-                _scanJumps.tryEmit(ScanJump(forward, stepSec = kotlin.math.abs(next - target), totalSec = next - origin))
+                _scanJumps.tryEmit(
+                    ScanJump(
+                        forward,
+                        stepSec = kotlin.math.abs(next - target),
+                        totalSec = next - origin,
+                        atMs = jumpAt,
+                        nextInMs = ScanPlan.SLICE_MS,
+                    ),
+                )
                 target = next
                 scanTargetSec = target
                 seekPlayer(player, context, target)
                 pushState()
-                delay(ScanPlan.SLICE_MS)
+                delay(ScanPlan.waitAfterJump(jumpAt, android.os.SystemClock.elapsedRealtime()))
             }
         }
     }

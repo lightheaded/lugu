@@ -62,4 +62,17 @@ class ScanPlanTest {
         assertThat(ScanPlan.nextTarget(0.0, forward = true, stepSec = 5.0, durationSec = 20.0))
             .isNull()
     }
+
+    @Test
+    fun `the wait after a jump is what is left of the slice, so the pace stays fixed`() {
+        assertThat(ScanPlan.waitAfterJump(jumpAtMs = 10_000L, nowMs = 10_000L)).isEqualTo(ScanPlan.SLICE_MS)
+        // A seek that took 200 ms comes out of the slice, not on top of it.
+        assertThat(ScanPlan.waitAfterJump(jumpAtMs = 10_000L, nowMs = 10_200L)).isEqualTo(ScanPlan.SLICE_MS - 200L)
+    }
+
+    @Test
+    fun `a jump that is already late waits for nothing, and a clock that went back waits one slice`() {
+        assertThat(ScanPlan.waitAfterJump(jumpAtMs = 10_000L, nowMs = 10_000L + ScanPlan.SLICE_MS + 50L)).isEqualTo(0L)
+        assertThat(ScanPlan.waitAfterJump(jumpAtMs = 10_000L, nowMs = 9_000L)).isEqualTo(ScanPlan.SLICE_MS)
+    }
 }

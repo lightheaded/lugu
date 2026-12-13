@@ -27,12 +27,19 @@ enum class ScanSpeed(val stepSec: Double, val label: String, val spoken: String)
  * [totalSec] is signed: how far the scan now is from where the search started, negative
  * behind it. [atEdge] is true when the scan reached the start, or the stop short of the end,
  * and moves no further; [stepSec] is then 0.
+ *
+ * [atMs] is when the jump was made, on the `SystemClock.elapsedRealtime` clock, and
+ * [nextInMs] is how long after [atMs] the next jump is due, or null when no jump follows.
+ * The scan loop waits for exactly that moment, and the screen draws its countdown from the
+ * same two numbers on the same clock, so the bar is full when the jump lands.
  */
 data class ScanJump(
     val forward: Boolean,
     val stepSec: Double,
     val totalSec: Double,
     val atEdge: Boolean = false,
+    val atMs: Long = 0L,
+    val nextInMs: Long? = null,
 )
 
 /**
@@ -66,6 +73,13 @@ internal object ScanPlan {
      * started to where it ended.
      */
     const val MERGE_WINDOW_MS = 15_000L
+
+    /**
+     * How long to wait after a jump made at [jumpAtMs] when it is now [nowMs]: the rest of
+     * [SLICE_MS], so the time the seek took is not added to the slice. The jumps then come at
+     * a fixed pace, which is the pace the countdown on screen shows.
+     */
+    fun waitAfterJump(jumpAtMs: Long, nowMs: Long): Long = (jumpAtMs + SLICE_MS - nowMs).coerceIn(0L, SLICE_MS)
 
     /**
      * The next target from [fromSec], whole-item seconds, or null when the scan is at its
