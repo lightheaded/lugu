@@ -124,39 +124,14 @@ internal fun queueStatusLine(download: DownloadStatus): String {
 }
 
 /**
- * The id of the "Series order" sort of the downloaded list.
- *
- * Not an [ItemSort] in this branch: it is the Downloads screen's own option, with its own
- * comparator ([sortBySeriesOrder]). It is stored under the screen's own sort key.
+ * The series of one download, for [ItemSort.SERIES]: the book's first series and its number
+ * in it, from the library on the phone. A podcast episode has no series, so it goes after
+ * the books, as every row in no series does.
  */
-internal const val SERIES_ORDER_ID = "series_order"
-
-/**
- * Books in series order: grouped by series, by their number in it, and the items with no
- * series after all of them, by title.
- *
- * Inside a series, a book with no number comes after the numbered ones, and the title
- * breaks a tie. Series names and titles compare as a person reads them, so "Book 2" comes
- * before "Book 10".
- */
-internal fun <T> sortBySeriesOrder(
-    rows: List<T>,
-    place: (T) -> DownloadSeriesPlace?,
-    title: (T) -> String,
-): List<T> = rows.sortedWith { a, b ->
-    val left = place(a)
-    val right = place(b)
-    val byTitle = ListControls.naturalCompare(title(a), title(b))
-    when {
-        left == null && right == null -> byTitle
-        left == null -> 1
-        right == null -> -1
-        else -> ListControls.naturalCompare(left.seriesTitle, right.seriesTitle).takeIf { it != 0 }
-            ?: compareValues(left.seriesSequence ?: Double.MAX_VALUE, right.seriesSequence ?: Double.MAX_VALUE)
-                .takeIf { it != 0 }
-            ?: byTitle
-    }
-}
+internal fun seriesPlaceOf(
+    download: DownloadStatus,
+    places: Map<String, DownloadSeriesPlace>,
+): DownloadSeriesPlace? = if (download.episodeId == null) places[download.libraryItemId] else null
 
 /** Which of the three things a row draws, and with which words. */
 internal fun rowStatusOf(download: DownloadStatus): RowStatus = when {
@@ -242,9 +217,7 @@ data class DownloadsUiState(
     val settings: DownloadSettings = DownloadSettings(),
     val query: String = "",
     val sort: ItemSort = ItemSort.ADDED,
-    /** The id of the chosen sort: [sort]'s id, or [SERIES_ORDER_ID]. What the sort control shows. */
-    val sortId: String = ItemSort.ADDED.id,
-    /** Each downloaded book's place in its series, by item id, for [SERIES_ORDER_ID]. */
+    /** Each downloaded book's place in its series, by item id, for [ItemSort.SERIES]. */
     val seriesPlaces: Map<String, DownloadSeriesPlace> = emptyMap(),
     val filter: ListFilter = ListFilter.ALL,
     val selectionActive: Boolean = false,
@@ -306,7 +279,7 @@ class DownloadsViewModel @Inject constructor(
     //
     // Read as one pair rather than as two flows because `combine` tops out at five, and
     // they arrive together from one store anyway.
-    private val listPrefs = libraryPrefs.settings.map { Triple(it.downloadSort, it.downloadSortId, it.downloadFilter) }
+    private val listPrefs = libraryPrefs.settings.map { it.downloadSort to it.downloadFilter }
 
     private val message = MutableStateFlow<String?>(null)
 
@@ -359,8 +332,8 @@ class DownloadsViewModel @Inject constructor(
 
     val state: StateFlow<DownloadsUiState> =
         combine(content, query, listPrefs, message, selection) { base, search, prefs, note, picked ->
-            val (order, orderId, chosenFilter) = prefs
-            val facts = base.downloads.factsByKey(base.progressByRow)
+            val (order, chosenFilter) = prefs
+            val facts = base.downloads.factsByKey(base.progressByRow, base.seriesPlaces)
             // The search and the filter act on both sections; the sort on the downloaded
             // list only. A queue row that observeAll has not caught up with yet is shown.
             fun shown(status: DownloadStatus): Boolean {
@@ -368,23 +341,13 @@ class DownloadsViewModel @Inject constructor(
                 return ListControls.matches(row, chosenFilter) && ListControls.matches(row, search)
             }
             val downloaded = base.downloads.filter { it.isComplete && shown(it) }
-            val visible = if (orderId == SERIES_ORDER_ID) {
-                // Episodes have no series, so a podcast episode always goes after the books.
-                sortBySeriesOrder(
-                    downloaded,
-                    place = { if (it.episodeId == null) base.seriesPlaces[it.libraryItemId] else null },
-                    title = { it.title },
-                )
-            } else {
-                ListControls.sortItems(downloaded, order) { facts.getValue(it.rowKey) }
-            }
+            val visible = ListControls.sortItems(downloaded, order) { facts.getValue(it.rowKey) }
             val onScreen = picked.retaining(visible.map { it.rowKey })
             base.copy(
                 visibleQueue = base.queue.filter(::shown),
                 visible = visible,
                 query = search,
                 sort = order,
-                sortId = if (orderId == SERIES_ORDER_ID) SERIES_ORDER_ID else order.id,
                 filter = chosenFilter,
                 selectionActive = onScreen.active,
                 selectedIds = onScreen.ids,
@@ -403,14 +366,6 @@ class DownloadsViewModel @Inject constructor(
         viewModelScope.launch { libraryPrefs.setDownloadSort(value) }
     }
 
-    /** By the id the sort control gives: an [ItemSort], or [SERIES_ORDER_ID]. */
-    fun setSortId(id: String) {
-        if (id == SERIES_ORDER_ID) {
-            viewModelScope.launch { libraryPrefs.setDownloadSortId(SERIES_ORDER_ID) }
-        } else {
-            setSort(ItemSort.fromId(id))
-        }
-    }
 
     fun setFilter(value: ListFilter) {
         viewModelScope.launch { libraryPrefs.setDownloadFilter(value) }
@@ -591,8 +546,12 @@ class DownloadsViewModel @Inject constructor(
      * that list is the only ordering information there is. Size is a real field, so it
      * needs no such trick.
      */
-    private fun List<DownloadStatus>.factsByKey(listened: Map<String, MediaProgress>): Map<String, ListFacts> =
+    private fun List<DownloadStatus>.factsByKey(
+        listened: Map<String, MediaProgress>,
+        series: Map<String, DownloadSeriesPlace>,
+    ): Map<String, ListFacts> =
         withIndex().associate { (index, status) ->
+            val place = seriesPlaceOf(status, series)
             status.rowKey to ListFacts(
                 title = status.title,
                 secondary = status.author,
@@ -611,6 +570,8 @@ class DownloadsViewModel @Inject constructor(
                 // The listening flag, not the download's: "Not finished" here means
                 // downloaded and not yet heard to the end.
                 isFinished = listened[status.rowKey]?.isFinished == true,
+                series = place?.seriesTitle,
+                seriesSequence = place?.seriesSequence,
             )
         }
 }

@@ -108,12 +108,6 @@ data class LibrarySettings(
      * — and because borrowing them would mean re-ordering the grid by visiting Downloads.
      */
     val downloadSort: ItemSort = ItemSort.ADDED,
-    /**
-     * The id of the downloads screen's sort, as it was stored. Usually [downloadSort]'s id,
-     * but that screen also offers orderings that [ItemSort] does not hold, such as "Series
-     * order", and [downloadSort] reads those as the grid's default.
-     */
-    val downloadSortId: String = ItemSort.ADDED.id,
     val downloadFilter: ListFilter = ListFilter.ALL,
     /**
      * The ordering and the filter of the pages of one author, one series and one narrator.
@@ -262,11 +256,6 @@ class LibraryPrefs @Inject constructor(
         store.edit { it[DOWNLOAD_SORT] = sort.id }
     }
 
-    /** For a downloads ordering that [ItemSort] does not hold. See [LibrarySettings.downloadSortId]. */
-    suspend fun setDownloadSortId(id: String) {
-        store.edit { it[DOWNLOAD_SORT] = id }
-    }
-
     suspend fun setDownloadFilter(filter: ListFilter) {
         store.edit { it[DOWNLOAD_FILTER] = filter.id }
     }
@@ -312,7 +301,6 @@ class LibraryPrefs @Inject constructor(
         // Nothing stored means the declared default rather than [ItemSort.fromId]'s, which
         // is the library grid's answer and not this screen's.
         downloadSort = this[DOWNLOAD_SORT]?.let { ItemSort.fromId(it) } ?: ItemSort.ADDED,
-        downloadSortId = this[DOWNLOAD_SORT] ?: ItemSort.ADDED.id,
         downloadFilter = ListFilter.fromId(this[DOWNLOAD_FILTER]),
         // Only what is stored goes into the maps, so that a kind with nothing stored reads
         // its own default rather than [ItemSort.fromId]'s, which is the grid's.

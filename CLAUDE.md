@@ -143,7 +143,7 @@ Before you call the change done, search for `ListControlsBar(`, `SortOption(` an
 | One collection (`CollectionScreen` in `CollectionsScreen.kt`) | `COLLECTION_SORT_OPTIONS`: `ARRANGED` ("Collection order") first | `ListFilter.entries` |
 | One podcast's episodes (`ItemDetailScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
 | Episodes view (`AllEpisodesScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
-| Downloads (`DownloadsScreen.kt`) | `DOWNLOAD_SORTS`, its own pick of `ItemSort`. It does not offer `SERIES` | `DOWNLOAD_FILTERS` |
+| Downloads (`DownloadsScreen.kt`) | `DOWNLOAD_SORTS`, its own pick of `ItemSort`, with `SERIES` (each book's first series, from the mirror; episodes go last) | `DOWNLOAD_FILTERS` |
 | Authors, series and narrators lists (`BrowseScreen`) | `GroupSort`: name, most books | None: a filter asks about one item's listening state, and a name holds many. The page it opens has the filters |
 | Collections list (`CollectionsList` in `CollectionsScreen.kt`) | `GroupSort`: name, most books | None, for the same reason |
 | Queue (`QueueScreen.kt`) | None: the order is the play order, set by drag | None: every entry is there to be played |

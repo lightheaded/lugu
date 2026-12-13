@@ -282,8 +282,8 @@ fun DownloadsScreen(
                     searchPlaceholder = "Search",
                     searchDescription = "Search downloads",
                     sortOptions = DOWNLOAD_SORTS,
-                    selectedSortId = state.sortId,
-                    onSortSelected = viewModel::setSortId,
+                    selectedSortId = state.sort.id,
+                    onSortSelected = { viewModel.setSort(ItemSort.fromId(it)) },
                     filters = DOWNLOAD_FILTERS,
                     selectedFilter = state.filter,
                     onFilterSelected = viewModel::setFilter,
@@ -858,7 +858,7 @@ internal fun downloadsNoMatchLine(query: String, filter: ListFilter): String {
  */
 internal val DOWNLOAD_SORTS = listOf(
     SortOption(ItemSort.TITLE.id, "Title"),
-    SortOption(SERIES_ORDER_ID, "Series order"),
+    SortOption(ItemSort.SERIES.id, ItemSort.SERIES.label),
     SortOption(ItemSort.SIZE.id, ItemSort.SIZE.label),
     SortOption(ItemSort.ADDED.id, "Recently added"),
     SortOption(ItemSort.RECENTLY_PLAYED.id, ItemSort.RECENTLY_PLAYED.label),

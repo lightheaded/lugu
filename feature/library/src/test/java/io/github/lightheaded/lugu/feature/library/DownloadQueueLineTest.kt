@@ -101,67 +101,70 @@ class DownloadQueueLineTest {
     }
 }
 
-/** The "Series order" sort of the downloaded list. */
+/**
+ * The "Series order" sort of the downloaded list: the shared [ItemSort.SERIES], fed with each
+ * book's series from the library on the phone. The comparator itself is tested in
+ * `ListControlsTest`. These cases cover what the Downloads screen adds: where the series
+ * comes from, and that an episode goes after the books.
+ */
 class DownloadSeriesOrderTest {
 
-    private data class Row(val id: String, val title: String)
+    private val places = mapOf(
+        "falls" to io.github.lightheaded.lugu.core.db.DownloadSeriesPlace("falls", "The Breakwater", 2.0),
+        "wakes" to io.github.lightheaded.lugu.core.db.DownloadSeriesPlace("wakes", "The Breakwater", 1.0),
+        "pod" to io.github.lightheaded.lugu.core.db.DownloadSeriesPlace("pod", "Riverton", 1.0),
+    )
 
-    private fun place(id: String, series: String, number: Double?) =
-        io.github.lightheaded.lugu.core.db.DownloadSeriesPlace(id, series, number)
+    private fun download(itemId: String, title: String, episodeId: String? = null) = DownloadStatus(
+        libraryItemId = itemId,
+        episodeId = episodeId,
+        title = title,
+        author = null,
+        state = DownloadState.COMPLETED,
+        percent = 1f,
+        bytesDownloaded = 0,
+        bytesTotal = 0,
+        error = null,
+    )
 
-    private fun order(rows: List<Row>, places: Map<String, io.github.lightheaded.lugu.core.db.DownloadSeriesPlace>) =
-        sortBySeriesOrder(rows, place = { places[it.id] }, title = { it.title }).map { it.title }
+    private fun order(rows: List<DownloadStatus>): List<String> =
+        io.github.lightheaded.lugu.core.model.ListControls.sortItems(
+            rows,
+            io.github.lightheaded.lugu.core.model.ItemSort.SERIES,
+        ) {
+            val place = seriesPlaceOf(it, places)
+            io.github.lightheaded.lugu.core.model.ListFacts(
+                title = it.title,
+                series = place?.seriesTitle,
+                seriesSequence = place?.seriesSequence,
+            )
+        }.map { it.title }
 
     @Test
-    fun `books go by series, then by their number in it, and the rest go after by title`() {
+    fun `books go by their series and number, and the rest after them by title`() {
         val rows = listOf(
-            Row("tide", "The Tidelands"),
-            Row("dusk", "Riverton Dusk"),
-            Row("falls", "Lighthouse Falls"),
-            Row("dawn", "Riverton Dawn"),
-            Row("wakes", "Lighthouse Wakes"),
-            Row("alone", "A Book With No Series"),
-        )
-        val places = mapOf(
-            "falls" to place("falls", "The Breakwater", 2.0),
-            "wakes" to place("wakes", "The Breakwater", 1.0),
-            "dusk" to place("dusk", "Riverton", 2.0),
-            "dawn" to place("dawn", "Riverton", 1.0),
+            download("tide", "The Tidelands"),
+            download("falls", "Lighthouse Falls"),
+            download("alone", "A Book With No Series"),
+            download("wakes", "Lighthouse Wakes"),
         )
 
-        assertThat(order(rows, places)).containsExactly(
-            "Riverton Dawn",
-            "Riverton Dusk",
-            "Lighthouse Wakes",
-            "Lighthouse Falls",
-            "A Book With No Series",
-            "The Tidelands",
-        ).inOrder()
+        assertThat(order(rows))
+            .containsExactly("Lighthouse Wakes", "Lighthouse Falls", "A Book With No Series", "The Tidelands")
+            .inOrder()
+    }
+
+    /** An episode has no series, even when its show's item id has a place in the mirror. */
+    @Test
+    fun `a podcast episode goes after the books`() {
+        val rows = listOf(download("pod", "Episode One", episodeId = "ep_1"), download("wakes", "Lighthouse Wakes"))
+
+        assertThat(seriesPlaceOf(rows[0], places)).isNull()
+        assertThat(order(rows)).containsExactly("Lighthouse Wakes", "Episode One").inOrder()
     }
 
     @Test
-    fun `the number compares as a number, so book 10 comes after book 2`() {
-        val rows = listOf(Row("ten", "Volume Ten"), Row("two", "Volume Two"))
-        val places = mapOf("ten" to place("ten", "Riverton", 10.0), "two" to place("two", "Riverton", 2.0))
-
-        assertThat(order(rows, places)).containsExactly("Volume Two", "Volume Ten").inOrder()
-    }
-
-    @Test
-    fun `a book of a series with no number comes after the numbered ones, by title`() {
-        val rows = listOf(Row("b", "B unnumbered"), Row("one", "Riverton Dawn"), Row("a", "A unnumbered"))
-        val places = mapOf(
-            "b" to place("b", "Riverton", null),
-            "a" to place("a", "Riverton", null),
-            "one" to place("one", "Riverton", 1.0),
-        )
-
-        assertThat(order(rows, places)).containsExactly("Riverton Dawn", "A unnumbered", "B unnumbered").inOrder()
-    }
-
-    @Test
-    fun `the downloaded list offers series order`() {
-        assertThat(DOWNLOAD_SORTS.map { it.id }).contains(SERIES_ORDER_ID)
-        assertThat(DOWNLOAD_SORTS.first { it.id == SERIES_ORDER_ID }.label).isEqualTo("Series order")
+    fun `the downloaded list offers the shared series order`() {
+        assertThat(DOWNLOAD_SORTS.map { it.id }).contains(io.github.lightheaded.lugu.core.model.ItemSort.SERIES.id)
     }
 }
