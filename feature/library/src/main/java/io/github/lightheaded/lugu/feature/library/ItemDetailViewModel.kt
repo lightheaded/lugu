@@ -478,6 +478,7 @@ class ItemDetailViewModel @Inject constructor(
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             downloadRepository.download(current, itemId, episodeId)
+                .onSuccess { outcome -> queuedNote(outcome)?.let { message.value = it } }
                 .onFailure { message.value = actionFailureText(it, "Could not start the download") }
         }
     }
@@ -488,11 +489,10 @@ class ItemDetailViewModel @Inject constructor(
      *
      * A completed download is only marked pending-delete: nothing leaves disk, so the
      * control reads as not downloaded at once, and an undo inside the notice window is
-     * an exact, instant restore, because nothing was touched. A download still running
-     * has no safe pending state to sit in — the engine's own reconciler folds a file
-     * that is still complete on disk straight back to `completed` the moment it looks
-     * again — so tapping it cancels for real at once, and its undo re-enqueues the
-     * download from nothing rather than pretending to resume it.
+     * an exact, instant restore, because nothing was touched. A download in the queue is
+     * marked the same way: Media3 stops it, its partial bytes stay, and Undo puts it back
+     * in its old place in the queue, where it continues from them. Only if no row was
+     * there to mark is it cancelled for real, and its undo asks for the download again.
      */
     fun removeDownload(episodeId: String? = null) {
         val current = state.value
@@ -515,8 +515,13 @@ class ItemDetailViewModel @Inject constructor(
                     offerUndo(PageUndo.Downloads(account, listOf(snapshot), emptyList(), "Deleted $title".trim()))
                 }
             } else {
-                downloadRepository.remove(account, itemId, episodeId)
-                offerUndo(PageUndo.Downloads(account, emptyList(), listOf(episodeId), "Cancelled $title".trim()))
+                val snapshot = downloadRepository.deferCancel(account, itemId, episodeId)
+                if (snapshot != null) {
+                    offerUndo(PageUndo.Downloads(account, listOf(snapshot), emptyList(), "Cancelled $title".trim()))
+                } else {
+                    downloadRepository.remove(account, itemId, episodeId)
+                    offerUndo(PageUndo.Downloads(account, emptyList(), listOf(episodeId), "Cancelled $title".trim()))
+                }
             }
         }
     }
@@ -710,11 +715,13 @@ class ItemDetailViewModel @Inject constructor(
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             var refusal: String? = null
+            var waiting: String? = null
             chosen.forEach { row ->
                 downloadRepository.download(current, itemId, row.episode.id)
+                    .onSuccess { outcome -> waiting = waiting ?: queuedNote(outcome) }
                     .onFailure { failure -> refusal = refusal ?: actionFailureText(failure, "Could not start the download") }
             }
-            message.value = refusal ?: "Downloading ${countOf(chosen.size)}"
+            message.value = refusal ?: waiting ?: "Downloading ${countOf(chosen.size)}"
             clearSelection()
         }
     }
@@ -735,7 +742,7 @@ class ItemDetailViewModel @Inject constructor(
                 val snapshot = if (row.download?.isComplete == true) {
                     downloadRepository.deferDelete(current, itemId, row.episode.id)
                 } else {
-                    null
+                    downloadRepository.deferCancel(current, itemId, row.episode.id)
                 }
                 if (snapshot != null) {
                     deferred += snapshot

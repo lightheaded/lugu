@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -34,10 +35,11 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.RssFeed
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -77,8 +79,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1232,6 +1234,30 @@ internal fun DownloadButton(
             }
         }
 
+        download.isWaiting || download.isPaused -> {
+            // In the queue and not moving: a clock for "waits its turn" (or the network),
+            // and a pause sign for "paused". The ring still shows the bytes it already has.
+            // A tap cancels, the same as on a running download; the Downloads screen holds
+            // the pause, the resume and the order.
+            Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+                if (download.percent > 0f) {
+                    CircularProgressIndicator(
+                        progress = { download.percent.coerceIn(0f, 1f) },
+                        modifier = Modifier.size(size - 8.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+                IconButton(onClick = onRemove, modifier = Modifier.size(size)) {
+                    Icon(
+                        if (download.isPaused) Icons.Default.Pause else Icons.Default.Schedule,
+                        contentDescription = queuedButtonDescription(download),
+                        modifier = Modifier.size(if (download.percent > 0f) 16.dp else 24.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         else -> {
             // Tapping mid-download cancels. The ring shows real progress rather than an
             // indeterminate spinner, because a two-gigabyte book needs to look like it
@@ -1252,6 +1278,13 @@ internal fun DownloadButton(
             }
         }
     }
+}
+
+/** What a screen reader says for the queued control: the state, then what a tap does. */
+internal fun queuedButtonDescription(download: DownloadStatus): String = when {
+    download.isPaused -> "Download paused. Cancel download"
+    download.waitsForNetwork -> "Queued, waits for the network. Cancel download"
+    else -> "Queued. Cancel download"
 }
 
 /** The whole secondary line, joined only from the parts the feed actually supplied. */

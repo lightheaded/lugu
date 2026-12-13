@@ -3,7 +3,9 @@ package io.github.lightheaded.lugu.feature.library
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +16,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -31,20 +43,34 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lightheaded.lugu.core.download.DownloadStatus
@@ -210,7 +236,10 @@ fun DownloadsScreen(
             return@Scaffold
         }
 
+        val listState = rememberLazyListState()
+        val drag = remember(listState) { QueueDrag(listState) }
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
@@ -253,8 +282,8 @@ fun DownloadsScreen(
                     searchPlaceholder = "Search",
                     searchDescription = "Search downloads",
                     sortOptions = DOWNLOAD_SORTS,
-                    selectedSortId = state.sort.id,
-                    onSortSelected = { viewModel.setSort(ItemSort.fromId(it)) },
+                    selectedSortId = state.sortId,
+                    onSortSelected = viewModel::setSortId,
                     filters = DOWNLOAD_FILTERS,
                     selectedFilter = state.filter,
                     onFilterSelected = viewModel::setFilter,
@@ -263,7 +292,25 @@ fun DownloadsScreen(
                 )
             }
 
-            if (state.visible.isEmpty()) {
+            queueSection(
+                state = state,
+                drag = drag,
+                onOpen = { openDownload(it, onOpenItem, onOpenEpisode) },
+                onPause = viewModel::pause,
+                onResume = viewModel::resume,
+                onRetry = viewModel::retry,
+                onCancel = viewModel::cancel,
+                onExplain = viewModel::explain,
+                onMove = viewModel::moveInQueue,
+            )
+
+            if (state.visibleQueue.isNotEmpty() || state.queue.isNotEmpty()) {
+                item(key = "downloaded-header") {
+                    SectionHeader("Downloaded", state.complete.size, Modifier.animateItem())
+                }
+            }
+
+            if (state.visible.isEmpty() && state.visibleQueue.isEmpty()) {
                 item {
                     // Names what hides the rows, and gives one way out of both, like the
                     // Library grid's empty state does.
@@ -464,6 +511,324 @@ internal fun DownloadRowView(
     }
 }
 
+/** The key of a queue row in the list, apart from the keys of the downloaded rows. */
+private fun queueKey(rowKey: String) = "queue:$rowKey"
+
+private fun queueKey(download: DownloadStatus) = queueKey(download.rowKey)
+
+/**
+ * The drag of one queue row by its handle.
+ *
+ * The order is changed here while the finger is down, and written once at the release, as
+ * in the play queue: a drag across five rows is one write, and the list cannot fight the
+ * drag by sending a new order under it. While no row is held, the screen draws the order
+ * from the database, so this holds no copy that can go stale.
+ */
+@Stable
+internal class QueueDrag(private val listState: LazyListState) {
+    /** The working order during a drag. Empty while no row is held. */
+    var order by mutableStateOf<List<DownloadStatus>>(emptyList())
+        private set
+    var draggingKey by mutableStateOf<String?>(null)
+        private set
+    var offset by mutableFloatStateOf(0f)
+        private set
+
+    /** The order when the drag started, to name the row whose place the held row takes. */
+    private var before: List<DownloadStatus> = emptyList()
+
+    fun start(download: DownloadStatus, current: List<DownloadStatus>) {
+        before = current
+        order = current
+        draggingKey = download.rowKey
+        offset = 0f
+    }
+
+    /** Returns true when the held row passed another one, for the haptic tick. */
+    fun dragBy(amount: Float): Boolean {
+        val key = draggingKey ?: return false
+        offset += amount
+        val items = listState.layoutInfo.visibleItemsInfo
+        val dragged = items.firstOrNull { it.key == queueKey(key) } ?: return false
+        val centre = dragged.offset + dragged.size / 2 + offset
+        val movableKeys = order.map { queueKey(it.rowKey) }.toSet()
+        val target = items.firstOrNull { candidate ->
+            candidate.key != dragged.key && candidate.key in movableKeys &&
+                centre.toInt() in candidate.offset..(candidate.offset + candidate.size)
+        } ?: return false
+        val from = order.indexOfFirst { it.rowKey == key }
+        val to = order.indexOfFirst { queueKey(it.rowKey) == target.key }
+        if (from < 0 || to < 0) return false
+        order = order.toMutableList().apply { add(to, removeAt(from)) }
+        // Keep the row under the finger after the list moves the others around it.
+        offset -= (target.offset - dragged.offset)
+        return true
+    }
+
+    /**
+     * Ends the drag. Returns the move to write, as the held row and the row whose place it
+     * took, or null if the row is back where it started.
+     */
+    fun end(): Pair<String, String>? {
+        val key = draggingKey
+        val startIndex = before.indexOfFirst { it.rowKey == key }
+        val endIndex = order.indexOfFirst { it.rowKey == key }
+        val move = if (key != null && startIndex >= 0 && endIndex >= 0 && endIndex != startIndex) {
+            before.getOrNull(endIndex)?.let { key to it.rowKey }
+        } else {
+            null
+        }
+        cancel()
+        return move
+    }
+
+    fun cancel() {
+        draggingKey = null
+        order = emptyList()
+        before = emptyList()
+        offset = 0f
+    }
+}
+
+/**
+ * The queue: what downloads now, then what waits, in the order it starts.
+ *
+ * Above the downloaded list, because it is what changes while the screen is open. The rows
+ * that Media3 holds come first and do not move. The rows after them have a handle to drag,
+ * and "Move up" and "Move down" for a screen reader, which cannot drag.
+ *
+ * The search and the filter act on this section too, so that one set of controls governs
+ * the whole screen. There is no sort here, on purpose: the order of the queue is the order
+ * the downloads start in, and the listener sets it by hand.
+ */
+private fun LazyListScope.queueSection(
+    state: DownloadsUiState,
+    drag: QueueDrag,
+    onOpen: (DownloadStatus) -> Unit,
+    onPause: (DownloadStatus) -> Unit,
+    onResume: (DownloadStatus) -> Unit,
+    onRetry: (DownloadStatus) -> Unit,
+    onCancel: (DownloadStatus) -> Unit,
+    onExplain: (DownloadStatus) -> Unit,
+    onMove: (fromKey: String, toKey: String) -> Unit,
+) {
+    if (state.visibleQueue.isEmpty()) return
+    item(key = "queue-header") {
+        SectionHeader("Queue", state.queue.size, Modifier.animateItem())
+    }
+    val running = state.visibleQueue.filter { !it.isMovable }
+    items(running, key = ::queueKey) { download ->
+        DownloadQueueRowView(
+            download = download,
+            onOpen = { onOpen(download) },
+            onPause = { onPause(download) },
+            onResume = { onResume(download) },
+            onRetry = { onRetry(download) },
+            onCancel = { onCancel(download) },
+            onExplain = { onExplain(download) },
+            modifier = Modifier.animateItem(),
+        )
+    }
+    val live = state.visibleQueue.filter { it.isMovable }
+    // During a drag the working order, but only with rows that are still movable: a row
+    // that started meanwhile is drawn above, and one key must not be in the list twice.
+    val waiting = if (drag.draggingKey == null) {
+        live
+    } else {
+        val liveKeys = live.map { it.rowKey }.toSet()
+        drag.order.filter { it.rowKey in liveKeys }
+    }
+    itemsIndexed(waiting, key = { _, it -> queueKey(it) }) { index, download ->
+        val isDragging = drag.draggingKey == download.rowKey
+        val moves = listOfNotNull(
+            CustomAccessibilityAction("Move up") {
+                onMove(download.rowKey, waiting[index - 1].rowKey)
+                true
+            }.takeIf { index > 0 },
+            CustomAccessibilityAction("Move down") {
+                onMove(download.rowKey, waiting[index + 1].rowKey)
+                true
+            }.takeIf { index < waiting.lastIndex },
+        )
+        DownloadQueueRowView(
+            download = download,
+            onOpen = { onOpen(download) },
+            onPause = { onPause(download) },
+            onResume = { onResume(download) },
+            onRetry = { onRetry(download) },
+            onCancel = { onCancel(download) },
+            onExplain = { onExplain(download) },
+            handle = { QueueDragHandle(download, live, drag, onMove) },
+            moves = moves,
+            isDragging = isDragging,
+            modifier = Modifier
+                // The held row follows the finger by its own offset. A placement animation
+                // on it would pull it away from the finger at each swap.
+                .then(if (isDragging) Modifier else Modifier.animateItem())
+                .zIndex(if (isDragging) 1f else 0f)
+                .graphicsLayer { translationY = if (isDragging) drag.offset else 0f },
+        )
+    }
+}
+
+@Composable
+private fun QueueDragHandle(
+    download: DownloadStatus,
+    movable: List<DownloadStatus>,
+    drag: QueueDrag,
+    onMove: (fromKey: String, toKey: String) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    // Read at the start of a drag, and not when the gesture was set up, so that a drag
+    // starts from the queue as it is then.
+    val currentMovable by rememberUpdatedState(movable)
+    val currentOnMove by rememberUpdatedState(onMove)
+    Icon(
+        Icons.Default.DragHandle,
+        // The moves themselves are custom actions on the row, which a screen reader offers.
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .size(40.dp)
+            .padding(8.dp)
+            .pointerInput(download.rowKey) {
+                detectDragGestures(
+                    onDragStart = {
+                        drag.start(download, currentMovable)
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        if (drag.dragBy(amount.y)) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    },
+                    onDragEnd = { drag.end()?.let { (from, to) -> currentOnMove(from, to) } },
+                    onDragCancel = { drag.cancel() },
+                )
+            },
+    )
+}
+
+/** A section title with its count: "Queue 3", "Downloaded 12". */
+@Composable
+internal fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "$count",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * One row of the download queue.
+ *
+ * The same shape as a downloaded row, with the same one line about the download, so that
+ * an item that completes moves to the list below with no jump in height. The line says
+ * the state in words ([queueStatusLine]), and a bar under it shows the bytes. A failure
+ * writes its first sentence in the error colour, and a tap reads the rest, as below.
+ *
+ * The controls act on this row only: pause or resume (retry for a failed row), and cancel,
+ * which offers Undo. A row that waits its turn also has a handle to drag.
+ *
+ * `internal` so that the screenshot test can draw each state.
+ */
+@Composable
+internal fun DownloadQueueRowView(
+    download: DownloadStatus,
+    onOpen: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onExplain: () -> Unit,
+    modifier: Modifier = Modifier,
+    handle: (@Composable () -> Unit)? = null,
+    moves: List<CustomAccessibilityAction> = emptyList(),
+    isDragging: Boolean = false,
+) {
+    val failure = if (download.isFailed) failureOf(download.error) else null
+    val explains = failure?.hasMore == true
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        tonalElevation = if (isDragging) 6.dp else 0.dp,
+        color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    onClickLabel = if (explains) "Read why the download failed" else null,
+                    onClick = if (explains) onExplain else onOpen,
+                )
+                .semantics { customActions = moves }
+                .then(if (failure != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
+                .padding(start = 24.dp, end = if (handle != null) 4.dp else 12.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    download.title.ifBlank { "Not in this library any more" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                download.author?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    failure?.line ?: queueStatusLine(download),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // Space for the bar in every state, so no row changes height when it starts.
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp).height(3.dp)) {
+                    if (failure == null && (download.isActive || download.percent > 0f)) {
+                        LinearProgressIndicator(
+                            progress = { download.percent.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+            when {
+                download.isFailed -> IconButton(onClick = onRetry, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Retry download", tint = MaterialTheme.colorScheme.error)
+                }
+                download.isPaused -> IconButton(onClick = onResume, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Resume download")
+                }
+                else -> IconButton(onClick = onPause, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Pause, contentDescription = "Pause download")
+                }
+            }
+            IconButton(onClick = onCancel, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Cancel download")
+            }
+            handle?.invoke()
+        }
+    }
+}
+
 /** On this screen the question is about bytes, not about listening. */
 internal fun downloadFilterLabel(filter: ListFilter): String =
     if (filter == ListFilter.IN_PROGRESS) "Downloading" else filter.label
@@ -486,11 +851,14 @@ internal fun downloadsNoMatchLine(query: String, filter: ListFilter): String {
 }
 
 /**
- * Four orderings, because the questions asked of a downloads list are which one is this,
- * what is taking the space, what did I fetch last, and what was I listening to.
+ * Five orderings, because the questions asked of a downloads list are which one is this,
+ * what is taking the space, what did I fetch last, what was I listening to, and which book
+ * of the series comes next. They order the downloaded section only: the queue keeps the
+ * order in which its downloads start.
  */
-private val DOWNLOAD_SORTS = listOf(
+internal val DOWNLOAD_SORTS = listOf(
     SortOption(ItemSort.TITLE.id, "Title"),
+    SortOption(SERIES_ORDER_ID, "Series order"),
     SortOption(ItemSort.SIZE.id, ItemSort.SIZE.label),
     SortOption(ItemSort.ADDED.id, "Recently added"),
     SortOption(ItemSort.RECENTLY_PLAYED.id, ItemSort.RECENTLY_PLAYED.label),

@@ -109,8 +109,11 @@ internal class RowUndos(
             val row = downloadRepository.deferDelete(account, itemId, episodeId) ?: return
             offer(RowUndo.Download(account, itemId, episodeId, row, "Download removed"))
         } else {
-            downloadRepository.remove(account, itemId, episodeId)
-            offer(RowUndo.Download(account, itemId, episodeId, null, "Download cancelled"))
+            // Only marked, as a delete is: Undo puts it back in its place in the queue, and it
+            // continues from the bytes it has.
+            val row = downloadRepository.deferCancel(account, itemId, episodeId)
+            if (row == null) downloadRepository.remove(account, itemId, episodeId)
+            offer(RowUndo.Download(account, itemId, episodeId, row, "Download cancelled"))
         }
     }
 
@@ -293,6 +296,7 @@ class EpisodeViewModel @Inject constructor(
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             downloadRepository.download(current, itemId, episodeId)
+                .onSuccess { outcome -> queuedNote(outcome)?.let { message.value = it } }
                 .onFailure { message.value = actionFailureText(it, "Could not start the download") }
         }
     }

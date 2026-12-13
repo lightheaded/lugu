@@ -4,8 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.lightheaded.lugu.core.db.DownloadEntity
+import io.github.lightheaded.lugu.core.db.DownloadSeriesPlace
+import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.download.DownloadRepository
 import io.github.lightheaded.lugu.core.download.DownloadStatus
+import io.github.lightheaded.lugu.core.download.formatBytes
 import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListControls
 import io.github.lightheaded.lugu.core.model.ListFacts
@@ -19,6 +22,7 @@ import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -34,6 +39,15 @@ import kotlinx.coroutines.launch
 
 /** An item and an episode together name a download; the item alone does not. */
 internal val DownloadStatus.rowKey: String get() = "$libraryItemId#${episodeId.orEmpty()}"
+
+/**
+ * A queue row that waits its turn, and so can move. A row that Media3 holds already runs,
+ * and a move does not stop it. Matches the rows that `DownloadRepository.moveInQueue` counts.
+ */
+internal val DownloadStatus.isMovable: Boolean get() = !isActive && !isComplete
+
+/** The least progress a queued row reports to the filters, so that "Downloading" shows it. */
+private const val QUEUED_FRACTION = 0.0001f
 
 /**
  * What one row says about its own download, decided here rather than in the drawing.
@@ -86,6 +100,63 @@ private const val FAILURE_LINE_CHARS = 48
 private val SENTENCE_END = Regex("""[.!?](\s|$)""")
 
 private val WHITE_SPACE = Regex("""\s+""")
+
+/**
+ * The one line that a queue row says about its download.
+ *
+ * A failure is not here: a failed row draws [failureOf], in the error colour, as on the
+ * downloaded list. Every other state names itself in words, because a bar at 0% looks the
+ * same for "waits its turn", "waits for the network" and "paused".
+ */
+internal fun queueStatusLine(download: DownloadStatus): String {
+    val percent = (download.percent.coerceIn(0f, 1f) * 100).toInt()
+    val ofSize = if (download.bytesTotal > 0) " of ${formatBytes(download.bytesTotal)}" else ""
+    return when {
+        download.state == DownloadState.DOWNLOADING -> "Downloading · $percent%$ofSize"
+        // Media3 holds it and has not started. Its turn has come, so what it waits for is a
+        // requirement: the network, Wi-Fi if the settings ask for it, or power.
+        download.state == DownloadState.QUEUED -> "Waiting for the network or power"
+        download.isPaused -> if (percent > 0) "Paused · $percent%$ofSize" else "Paused"
+        download.waitsForNetwork -> "Queued · waits for the network"
+        percent > 0 -> "Queued · $percent%$ofSize"
+        else -> if (ofSize.isEmpty()) "Queued" else "Queued · ${formatBytes(download.bytesTotal)}"
+    }
+}
+
+/**
+ * The id of the "Series order" sort of the downloaded list.
+ *
+ * Not an [ItemSort] in this branch: it is the Downloads screen's own option, with its own
+ * comparator ([sortBySeriesOrder]). It is stored under the screen's own sort key.
+ */
+internal const val SERIES_ORDER_ID = "series_order"
+
+/**
+ * Books in series order: grouped by series, by their number in it, and the items with no
+ * series after all of them, by title.
+ *
+ * Inside a series, a book with no number comes after the numbered ones, and the title
+ * breaks a tie. Series names and titles compare as a person reads them, so "Book 2" comes
+ * before "Book 10".
+ */
+internal fun <T> sortBySeriesOrder(
+    rows: List<T>,
+    place: (T) -> DownloadSeriesPlace?,
+    title: (T) -> String,
+): List<T> = rows.sortedWith { a, b ->
+    val left = place(a)
+    val right = place(b)
+    val byTitle = ListControls.naturalCompare(title(a), title(b))
+    when {
+        left == null && right == null -> byTitle
+        left == null -> 1
+        right == null -> -1
+        else -> ListControls.naturalCompare(left.seriesTitle, right.seriesTitle).takeIf { it != 0 }
+            ?: compareValues(left.seriesSequence ?: Double.MAX_VALUE, right.seriesSequence ?: Double.MAX_VALUE)
+                .takeIf { it != 0 }
+            ?: byTitle
+    }
+}
 
 /** Which of the three things a row draws, and with which words. */
 internal fun rowStatusOf(download: DownloadStatus): RowStatus = when {
@@ -141,7 +212,17 @@ internal fun shortenFailure(message: String): String {
 
 data class DownloadsUiState(
     val downloads: List<DownloadStatus> = emptyList(),
-    /** After the search, the filter and the sort — what the list draws. */
+    /**
+     * Everything that is not downloaded yet, in the order it starts: what Media3 holds first,
+     * then what waits, paused and failed rows in their places.
+     */
+    val queue: List<DownloadStatus> = emptyList(),
+    /**
+     * The queue after the search and the filter. Never sorted: the queue's order is the
+     * order the downloads start in, and the listener sets it by hand.
+     */
+    val visibleQueue: List<DownloadStatus> = emptyList(),
+    /** The downloaded items after the search, the filter and the sort — what the list draws. */
     val visible: List<DownloadStatus> = emptyList(),
     val bytesUsed: Long = 0,
     /**
@@ -161,6 +242,10 @@ data class DownloadsUiState(
     val settings: DownloadSettings = DownloadSettings(),
     val query: String = "",
     val sort: ItemSort = ItemSort.ADDED,
+    /** The id of the chosen sort: [sort]'s id, or [SERIES_ORDER_ID]. What the sort control shows. */
+    val sortId: String = ItemSort.ADDED.id,
+    /** Each downloaded book's place in its series, by item id, for [SERIES_ORDER_ID]. */
+    val seriesPlaces: Map<String, DownloadSeriesPlace> = emptyMap(),
     val filter: ListFilter = ListFilter.ALL,
     val selectionActive: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
@@ -221,7 +306,7 @@ class DownloadsViewModel @Inject constructor(
     //
     // Read as one pair rather than as two flows because `combine` tops out at five, and
     // they arrive together from one store anyway.
-    private val listPrefs = libraryPrefs.settings.map { it.downloadSort to it.downloadFilter }
+    private val listPrefs = libraryPrefs.settings.map { Triple(it.downloadSort, it.downloadSortId, it.downloadFilter) }
 
     private val message = MutableStateFlow<String?>(null)
 
@@ -246,13 +331,20 @@ class DownloadsViewModel @Inject constructor(
                 flowOf(DownloadsUiState())
             } else {
                 combine(
-                    downloadRepository.observeAll(current),
+                    combine(
+                        downloadRepository.observeAll(current),
+                        downloadRepository.observeQueue(current),
+                        downloadRepository.observeSeriesPlaces(current),
+                        ::Triple,
+                    ),
                     downloadRepository.observeBytesUsed(current),
                     downloadPrefs.settings,
                     progressRepository.observeAll(current),
-                ) { downloads, bytes, settings, progress ->
+                ) { (downloads, queue, series), bytes, settings, progress ->
                     DownloadsUiState(
                         downloads = downloads,
+                        queue = queue,
+                        seriesPlaces = series,
                         bytesUsed = bytes,
                         settings = settings,
                         // Keyed like a row: a book's own progress, or one episode's.
@@ -267,26 +359,41 @@ class DownloadsViewModel @Inject constructor(
 
     val state: StateFlow<DownloadsUiState> =
         combine(content, query, listPrefs, message, selection) { base, search, prefs, note, picked ->
-            val (order, chosenFilter) = prefs
+            val (order, orderId, chosenFilter) = prefs
             val facts = base.downloads.factsByKey(base.progressByRow)
-            val visible = ListControls.sortItems(
-                base.downloads.filter {
-                    val row = facts.getValue(it.rowKey)
-                    ListControls.matches(row, chosenFilter) && ListControls.matches(row, search)
-                },
-                order,
-            ) { facts.getValue(it.rowKey) }
+            // The search and the filter act on both sections; the sort on the downloaded
+            // list only. A queue row that observeAll has not caught up with yet is shown.
+            fun shown(status: DownloadStatus): Boolean {
+                val row = facts[status.rowKey] ?: return true
+                return ListControls.matches(row, chosenFilter) && ListControls.matches(row, search)
+            }
+            val downloaded = base.downloads.filter { it.isComplete && shown(it) }
+            val visible = if (orderId == SERIES_ORDER_ID) {
+                // Episodes have no series, so a podcast episode always goes after the books.
+                sortBySeriesOrder(
+                    downloaded,
+                    place = { if (it.episodeId == null) base.seriesPlaces[it.libraryItemId] else null },
+                    title = { it.title },
+                )
+            } else {
+                ListControls.sortItems(downloaded, order) { facts.getValue(it.rowKey) }
+            }
             val onScreen = picked.retaining(visible.map { it.rowKey })
             base.copy(
+                visibleQueue = base.queue.filter(::shown),
                 visible = visible,
                 query = search,
                 sort = order,
+                sortId = if (orderId == SERIES_ORDER_ID) SERIES_ORDER_ID else order.id,
                 filter = chosenFilter,
                 selectionActive = onScreen.active,
                 selectedIds = onScreen.ids,
                 message = note,
             )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsUiState())
+        }
+            // Off the main thread: progress writes reshape the lists every few seconds.
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsUiState())
 
     fun setQuery(value: String) {
         query.value = value
@@ -294,6 +401,15 @@ class DownloadsViewModel @Inject constructor(
 
     fun setSort(value: ItemSort) {
         viewModelScope.launch { libraryPrefs.setDownloadSort(value) }
+    }
+
+    /** By the id the sort control gives: an [ItemSort], or [SERIES_ORDER_ID]. */
+    fun setSortId(id: String) {
+        if (id == SERIES_ORDER_ID) {
+            viewModelScope.launch { libraryPrefs.setDownloadSortId(SERIES_ORDER_ID) }
+        } else {
+            setSort(ItemSort.fromId(id))
+        }
     }
 
     fun setFilter(value: ListFilter) {
@@ -337,24 +453,30 @@ class DownloadsViewModel @Inject constructor(
 
     /**
      * A finished download is only marked for deletion, so Undo can put it back exactly; its
-     * files go when the notice closes. A download still running is cancelled at once, as
-     * before: it has no finished file to keep.
+     * files go when the notice closes. A download in the queue is cancelled the same way:
+     * Media3 stops it, its partial bytes stay until the notice closes, and Undo puts it back
+     * in its old place in the queue, where it continues from those bytes.
      */
     private suspend fun removeAll(current: ActiveAccount, chosen: List<DownloadStatus>) {
         val snapshots = chosen.mapNotNull { status ->
             if (status.isComplete) {
                 downloadRepository.deferDelete(current, status.libraryItemId, status.episodeId)
             } else {
-                downloadRepository.remove(current, status.libraryItemId, status.episodeId)
-                null
+                downloadRepository.deferCancel(current, status.libraryItemId, status.episodeId)
             }
         }
         if (snapshots.isEmpty()) return
+        val cancelled = snapshots.none { it.state == DownloadState.COMPLETED }
         // Only one Undo is on offer at a time. The older one closes now, and its files go.
         // The swap comes first: an Undo tap on the old notice must not pass its
         // compareAndSet while the files are being deleted, or it restores a row with none.
         val offer = DownloadsUndo(
-            text = if (snapshots.size == 1) "Download removed" else "Removed ${snapshots.size} downloads",
+            text = when {
+                snapshots.size == 1 && cancelled -> "Download cancelled"
+                snapshots.size == 1 -> "Download removed"
+                cancelled -> "Cancelled ${snapshots.size} downloads"
+                else -> "Removed ${snapshots.size} downloads"
+            },
             snapshots = snapshots,
             account = current,
         )
@@ -387,6 +509,42 @@ class DownloadsViewModel @Inject constructor(
         pending.snapshots.forEach { downloadRepository.finalizeDeferred(current, it) }
     }
 
+    /** Pauses one item of the queue. The next item starts, and the bytes stay. */
+    fun pause(status: DownloadStatus) {
+        viewModelScope.launch {
+            val current = authRepository.account() ?: return@launch
+            downloadRepository.pause(current, status.libraryItemId, status.episodeId)
+        }
+    }
+
+    /** Puts a paused item back in its place in the queue. */
+    fun resume(status: DownloadStatus) {
+        viewModelScope.launch {
+            val current = authRepository.account() ?: return@launch
+            downloadRepository.resume(current, status.libraryItemId, status.episodeId)
+        }
+    }
+
+    /** Cancels one item of the queue, with Undo, the same way a delete offers it. */
+    fun cancel(status: DownloadStatus) = remove(status)
+
+    /**
+     * Moves the queue row [fromKey] to the place of the row [toKey].
+     *
+     * By key and not by index, because the search or the filter can hide rows of the queue,
+     * and an index on the screen is then not an index in the queue.
+     */
+    fun moveInQueue(fromKey: String, toKey: String) {
+        val movable = state.value.queue.filter { it.isMovable }
+        val from = movable.indexOfFirst { it.rowKey == fromKey }
+        val to = movable.indexOfFirst { it.rowKey == toKey }
+        if (from < 0 || to < 0 || from == to) return
+        viewModelScope.launch {
+            val current = authRepository.account() ?: return@launch
+            downloadRepository.moveInQueue(current, from, to)
+        }
+    }
+
     /**
      * Starts a failed download again, and says so when it will not start.
      *
@@ -401,6 +559,7 @@ class DownloadsViewModel @Inject constructor(
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             downloadRepository.download(current, status.libraryItemId, status.episodeId)
+                .onSuccess { outcome -> queuedNote(outcome)?.let { message.value = it } }
                 .onFailure { failure ->
                     message.value = actionFailureText(failure, "That download could not be started again")
                 }
@@ -440,7 +599,13 @@ class DownloadsViewModel @Inject constructor(
                 addedAtMs = (size - index).toLong(),
                 sizeBytes = maxOf(status.bytesTotal, status.bytesDownloaded),
                 // A finished download is not "in progress", whatever its percentage says.
-                progressFraction = if (status.isComplete) 0f else status.percent.coerceIn(0f, 1f),
+                // An item in the queue counts as downloading for the "Downloading" filter, also
+                // before its first byte: it is on its way.
+                progressFraction = when {
+                    status.isComplete -> 0f
+                    status.isQueued -> status.percent.coerceIn(QUEUED_FRACTION, 1f)
+                    else -> status.percent.coerceIn(0f, 1f)
+                },
                 isDownloaded = status.isComplete,
                 lastPlayedAtMs = listened[status.rowKey]?.lastUpdateMs ?: 0L,
                 // The listening flag, not the download's: "Not finished" here means

@@ -230,6 +230,16 @@ class LibraryScreensScreenshotTest {
         capture("series_page_dark", dark = true) { SeriesPagePreview() }
     }
 
+    @Test
+    fun `the downloads screen shows the queue in its order above the downloaded items`() {
+        capture("downloads_queue_light", dark = false) { DownloadsQueuePreview() }
+    }
+
+    @Test
+    fun `the downloads queue reads correctly in the dark`() {
+        capture("downloads_queue_dark", dark = true) { DownloadsQueuePreview() }
+    }
+
     private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
         compose.setContent { ScreenshotTheme(dark = dark, content = content) }
         compose.onRoot().captureRoboImage("screenshots/$name.png")
@@ -1084,6 +1094,76 @@ private fun SeriesPagePreview() {
             coverUrlFor = { null },
             onOpenItem = {},
             modifier = modifier,
+        )
+    }
+}
+
+/**
+ * The Downloads screen's two sections, one queue row per state: running, queued with no
+ * network, paused and failed, then one downloaded row under them.
+ */
+@Composable
+private fun DownloadsQueuePreview() {
+    fun status(itemId: String, title: String, state: String, percent: Float, total: Long, manifest: Boolean = true, error: String? = null) =
+        DownloadStatus(
+            libraryItemId = itemId,
+            episodeId = null,
+            title = title,
+            author = "James T. R. Corven",
+            state = state,
+            percent = percent,
+            bytesDownloaded = (total * percent).toLong(),
+            bytesTotal = total,
+            error = error,
+            hasManifest = manifest,
+        )
+    val mb = 1024L * 1024
+    val handle: @Composable () -> Unit = {
+        Icon(
+            Icons.Default.DragHandle,
+            contentDescription = null,
+            modifier = Modifier.size(40.dp).padding(8.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Column {
+        SectionHeader("Queue", 4)
+        DownloadQueueRowView(
+            status("li_1", "Lighthouse Wakes", DownloadState.DOWNLOADING, 0.42f, 612 * mb),
+            onOpen = {}, onPause = {}, onResume = {}, onRetry = {}, onCancel = {}, onExplain = {},
+        )
+        DownloadQueueRowView(
+            status("li_2", "Lighthouse Falls", DownloadState.WAITING, 0f, 0, manifest = false),
+            onOpen = {}, onPause = {}, onResume = {}, onRetry = {}, onCancel = {}, onExplain = {},
+            handle = handle,
+        )
+        DownloadQueueRowView(
+            status("li_3", "Riverton Dawn", DownloadState.PAUSED, 0.2f, 380 * mb),
+            onOpen = {}, onPause = {}, onResume = {}, onRetry = {}, onCancel = {}, onExplain = {},
+            handle = handle,
+        )
+        DownloadQueueRowView(
+            status(
+                "li_4",
+                "Riverton Dusk",
+                DownloadState.FAILED,
+                0f,
+                410 * mb,
+                error = "Needs 410 MB, and 7.8 GB of the 8.0 GB cap is already used. Raise the cap in Settings.",
+            ),
+            onOpen = {}, onPause = {}, onResume = {}, onRetry = {}, onCancel = {}, onExplain = {},
+            handle = handle,
+        )
+        SectionHeader("Downloaded", 1)
+        DownloadRowView(
+            download = status("li_5", "The Tidelands", DownloadState.COMPLETED, 1f, 254 * mb),
+            selectionActive = false,
+            isSelected = false,
+            onOpen = {},
+            onToggle = {},
+            onRemove = {},
+            onRetry = {},
+            onExplain = {},
         )
     }
 }

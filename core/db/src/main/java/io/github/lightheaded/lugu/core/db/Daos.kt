@@ -1150,6 +1150,23 @@ interface DownloadDao {
     )
     fun observeQueue(serverId: String, userId: String): Flow<List<DownloadEntity>>
 
+    /**
+     * Where each downloaded book of one account sits in its series, from the library mirror.
+     *
+     * For the "Series order" sort of the Downloads screen. An item with no series in the
+     * mirror has no row here. Podcast episodes have none either, because a podcast has no series.
+     */
+    @Query(
+        """
+        SELECT DISTINCT i.id AS libraryItemId, i.seriesTitle AS seriesTitle, i.seriesSequence AS seriesSequence
+        FROM download d
+        JOIN library_item i ON i.serverId = d.serverId AND i.userId = d.userId AND i.id = d.libraryItemId
+        WHERE d.serverId = :serverId AND d.userId = :userId AND d.episodeKey = ''
+          AND i.seriesTitle IS NOT NULL AND i.seriesTitle != ''
+        """,
+    )
+    fun observeSeriesPlaces(serverId: String, userId: String): Flow<List<DownloadSeriesPlace>>
+
     /** The queue of the whole device, in the order it starts. What the queue pump reads. */
     @Query(
         """
@@ -2053,3 +2070,10 @@ interface PositionHistoryDao {
     )
     suspend fun trimOlderThan(serverId: String, userId: String, before: Long)
 }
+
+/** One downloaded book's series and its number in it. See [DownloadDao.observeSeriesPlaces]. */
+data class DownloadSeriesPlace(
+    val libraryItemId: String,
+    val seriesTitle: String,
+    val seriesSequence: Double?,
+)

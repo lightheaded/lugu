@@ -155,6 +155,10 @@ Each list remembers its own sort and filter in `LibraryPrefs`. A new list gets i
 All author pages share one pair of keys, all series pages one, all narrator pages one, and
 all collections one.
 
+The Downloads screen has two sections under one set of controls. The search and the filter
+act on both. The sort acts on the downloaded section only: the queue section keeps the
+order in which the downloads start, which the listener sets by hand, so it has no sort.
+
 ## Play never waits on the network for a downloaded item
 
 **A downloaded book or episode starts from Room at once. Nothing on the play path waits

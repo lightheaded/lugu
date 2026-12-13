@@ -541,11 +541,13 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             var refusal: String? = null
+            var waiting: String? = null
             chosen.forEach { row ->
                 downloadRepository.download(current, row.item.id, null)
+                    .onSuccess { outcome -> waiting = waiting ?: queuedNote(outcome) }
                     .onFailure { failure -> refusal = refusal ?: actionFailureText(failure, "Could not start the download") }
             }
-            message.value = refusal ?: "Downloading ${countOf(chosen.size)}"
+            message.value = refusal ?: waiting ?: "Downloading ${countOf(chosen.size)}"
             clearSelection()
         }
     }

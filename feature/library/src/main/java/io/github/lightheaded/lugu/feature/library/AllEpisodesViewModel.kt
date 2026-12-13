@@ -246,6 +246,7 @@ class AllEpisodesViewModel @Inject constructor(
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             downloadRepository.download(current, row.itemId, row.episodeId)
+                .onSuccess { outcome -> queuedNote(outcome)?.let { status.value = Status.Note(it) } }
                 .onFailure { status.value = Status.Problem(actionFailureText(it, "Could not start the download")) }
         }
     }

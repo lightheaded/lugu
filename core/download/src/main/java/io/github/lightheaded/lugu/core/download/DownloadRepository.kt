@@ -11,6 +11,7 @@ import io.github.lightheaded.lugu.core.api.AbsJson
 import io.github.lightheaded.lugu.core.api.toDomain
 import io.github.lightheaded.lugu.core.db.DownloadDao
 import io.github.lightheaded.lugu.core.db.DownloadEntity
+import io.github.lightheaded.lugu.core.db.DownloadSeriesPlace
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.db.EpisodeDao
 import io.github.lightheaded.lugu.core.db.LibraryItemDao
@@ -75,6 +76,9 @@ enum class DownloadQueued {
 
     /** The server could not be reached. The item waits in the queue for the network. */
     WAITING_FOR_NETWORK,
+
+    /** The session ended. The item waits in the queue for the next sign-in. */
+    WAITING_FOR_SIGN_IN,
 }
 
 /** What one pass of the queue pump did. */
@@ -223,6 +227,10 @@ class DownloadRepository @Inject constructor(
     fun observeAll(account: ActiveAccount): Flow<List<DownloadStatus>> =
         downloadDao.observeAll(account.serverId, account.userId).map { rows -> rows.map { it.toStatus() } }
 
+    /** The series place of each downloaded book of [account], by item id. */
+    fun observeSeriesPlaces(account: ActiveAccount): Flow<Map<String, DownloadSeriesPlace>> =
+        downloadDao.observeSeriesPlaces(account.serverId, account.userId).map { rows -> rows.associateBy { it.libraryItemId } }
+
     /** The download queue of [account]: what Media3 holds first, then what waits, in order. */
     fun observeQueue(account: ActiveAccount): Flow<List<DownloadStatus>> =
         downloadDao.observeQueue(account.serverId, account.userId).map { rows -> rows.map { it.toStatus() } }
@@ -307,9 +315,13 @@ class DownloadRepository @Inject constructor(
         val dto = try {
             client.item(itemId, expanded = true)
         } catch (failure: Exception) {
-            if (DownloadQueue.isWaitForNetwork(failure) || DownloadQueue.isSessionEnded(failure)) {
+            if (DownloadQueue.isWaitForNetwork(failure)) {
                 queueWithoutManifest(account, itemId, episodeId)
                 return@runCatching DownloadQueued.WAITING_FOR_NETWORK
+            }
+            if (DownloadQueue.isSessionEnded(failure)) {
+                queueWithoutManifest(account, itemId, episodeId)
+                return@runCatching DownloadQueued.WAITING_FOR_SIGN_IN
             }
             throw failure
         }

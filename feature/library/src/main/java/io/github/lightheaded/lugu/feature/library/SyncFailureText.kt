@@ -1,6 +1,7 @@
 package io.github.lightheaded.lugu.feature.library
 
 import io.github.lightheaded.lugu.core.api.AuthExpiredException
+import io.github.lightheaded.lugu.core.download.DownloadQueued
 
 /**
  * What the status line says when a sync could not run because the sign-in ended.
@@ -19,6 +20,26 @@ internal const val SESSION_ENDED_NOTE =
  */
 internal const val SESSION_ENDED_ACTION_NOTE =
     "Your session ended. To do this, sign in again in Settings → Accounts. Downloads still play."
+
+/**
+ * What a download tap says when the server could not be reached.
+ *
+ * The tap did not fail: the item is in the queue, and it starts by itself. So the words
+ * say "queued" and what it waits for, and never the network stack's own words, such as
+ * an unresolved host name.
+ */
+internal const val QUEUED_OFFLINE_NOTE = "Queued. The download starts when the phone is online again."
+
+/** The same for a tap during a session that ended. */
+internal const val QUEUED_SIGN_IN_NOTE =
+    "Queued. The download starts after you sign in again in Settings → Accounts."
+
+/** The note for a download tap, or null when the download simply went into the queue. */
+internal fun queuedNote(outcome: DownloadQueued): String? = when (outcome) {
+    DownloadQueued.QUEUED -> null
+    DownloadQueued.WAITING_FOR_NETWORK -> QUEUED_OFFLINE_NOTE
+    DownloadQueued.WAITING_FOR_SIGN_IN -> QUEUED_SIGN_IN_NOTE
+}
 
 /** The text for a failed sync: the ended session in words, anything else as it came. */
 internal fun syncFailureText(failure: Throwable, fallback: String): String =

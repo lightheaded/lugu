@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.github.lightheaded.lugu.core.api.AbsClient
 import io.github.lightheaded.lugu.core.api.AuthExpiredException
+import io.github.lightheaded.lugu.core.api.ConnectionRace
 import io.github.lightheaded.lugu.core.api.DeviceInfoDto
 import io.github.lightheaded.lugu.core.api.InMemoryTokenStore
 import io.github.lightheaded.lugu.core.api.StaticServerUrlProvider
@@ -23,9 +24,13 @@ import io.github.lightheaded.lugu.core.download.DownloadKeys
 import io.github.lightheaded.lugu.core.download.DownloadRepository
 import io.github.lightheaded.lugu.core.model.PlayMethod
 import io.github.lightheaded.lugu.core.sync.ActiveAccount
+import io.github.lightheaded.lugu.core.sync.ActiveServerUrlProvider
+import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.Clock
+import io.github.lightheaded.lugu.core.sync.ConnectionPrefs
 import io.github.lightheaded.lugu.core.sync.DataStoreNewBookMarks
 import io.github.lightheaded.lugu.core.sync.DownloadPrefs
+import io.github.lightheaded.lugu.core.sync.InMemoryAccountTokens
 import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
 import io.github.lightheaded.lugu.core.sync.NewBookWatch
@@ -101,16 +106,17 @@ class OfflineResolutionTest {
         val downloadCache = DownloadCache(context = context, okHttpClient = okHttp)
         val downloadPrefs = DownloadPrefs(context = context)
 
+        val progressRepository = ProgressRepository(
+            client = client,
+            progressDao = db.progressDao(),
+            outboxDao = db.outboxDao(),
+            positionHistoryDao = db.positionHistoryDao(),
+            clock = clock,
+        )
         resolver = MediaResolver(
             context = context,
             client = client,
-            progressRepository = ProgressRepository(
-                client = client,
-                progressDao = db.progressDao(),
-                outboxDao = db.outboxDao(),
-                positionHistoryDao = db.positionHistoryDao(),
-                clock = clock,
-            ),
+            progressRepository = progressRepository,
             sessionLedgerRepository = SessionLedgerRepository(
                 client = client,
                 dao = db.sessionLedgerDao(),
@@ -149,6 +155,20 @@ class OfflineResolutionTest {
                 ),
                 coverStore = CoverStore(context = context, client = client, okHttpClient = okHttp),
                 clock = clock,
+                authRepository = AuthRepository(
+                    client = client,
+                    serverDao = db.serverDao(),
+                    accountDataDao = db.accountDataDao(),
+                    tokenStore = InMemoryAccountTokens(),
+                    progressRepository = progressRepository,
+                    serverUrlProvider = ActiveServerUrlProvider(
+                        serverDao = db.serverDao(),
+                        connectionPrefs = ConnectionPrefs(context),
+                        race = ConnectionRace(probe = { _, _ -> false }),
+                    ),
+                ),
+                itemDao = db.libraryItemDao(),
+                episodeDao = db.episodeDao(),
             ),
         )
     }
