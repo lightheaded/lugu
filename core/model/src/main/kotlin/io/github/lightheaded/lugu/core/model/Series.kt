@@ -21,6 +21,18 @@ data class SeriesRef(
 )
 
 /**
+ * One series of one book, and how many books of that series the library holds.
+ *
+ * [bookCount] is what the series page lists, and 0 when it is not known — for a membership
+ * read from the rendered string before the series sync reached the item.
+ */
+data class SeriesPosition(
+    val name: String,
+    val sequence: Double?,
+    val bookCount: Int,
+)
+
+/**
  * Series names, and the number hiding inside them.
  *
  * The list endpoints hand clients a single string — "The Breakwater #2" — rather than a

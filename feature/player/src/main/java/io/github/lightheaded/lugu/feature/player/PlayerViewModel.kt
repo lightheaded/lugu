@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.lightheaded.lugu.core.model.Bookmark
+import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
 import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
@@ -127,6 +128,40 @@ class PlayerViewModel @Inject constructor(
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * The item the title area shows: the one a play request is starting, or else the loaded
+     * one. What Room adds to the header (the series line, the details) follows this, so a
+     * starting book never shows the series of the book it replaces.
+     */
+    private val shownItem: Flow<ShownItem?> = combine(nowPlaying, starting) { now, request ->
+        when {
+            request != null && startsSomethingElse(now, request) -> ShownItem(request.libraryItemId, request.episodeId)
+            now != null -> ShownItem(now.libraryItemId, now.episodeId)
+            else -> null
+        }
+    }.distinctUntilChanged()
+
+    /**
+     * "The Breakwater · Book 2 of 3" for the book on screen, from Room, so it is there with no
+     * signal. Null for a book in no series and for every podcast episode: a show has no series.
+     */
+    val seriesLine: StateFlow<SeriesLine?> = combine(account, shownItem) { active, shown -> active to shown }
+        .distinctUntilChanged()
+        .flatMapLatest { (active, shown) ->
+            if (active == null || shown == null || shown.episodeId != null) {
+                flowOf(null)
+            } else {
+                combine(
+                    libraryRepository.observeSeriesPositions(active, shown.itemId),
+                    libraryRepository.observeItem(active, shown.itemId),
+                ) { positions, item ->
+                    if (item?.mediaType == MediaType.PODCAST) null else seriesLine(positions, item?.seriesName)
+                }
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private fun observeStartingDetails(active: ActiveAccount, request: StartingItem): Flow<StartingDetails> {
         val itemId = request.libraryItemId
@@ -283,3 +318,6 @@ internal fun transcodingNoticeGone(
     now: NowPlaying?,
     dismissed: Set<TranscodingNoticeDismissals.Key>,
 ): Boolean = now != null && TranscodingNoticeDismissals.Key(now.libraryItemId, now.episodeId) in dismissed
+
+/** Which item the title area shows. See [PlayerViewModel.seriesLine]. */
+internal data class ShownItem(val itemId: String, val episodeId: String?)

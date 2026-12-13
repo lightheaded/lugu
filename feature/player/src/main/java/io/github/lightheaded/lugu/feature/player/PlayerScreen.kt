@@ -5,10 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -26,30 +27,31 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -81,6 +83,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -88,11 +91,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import io.github.lightheaded.lugu.core.model.Bookmark
 import io.github.lightheaded.lugu.core.model.SleepTimerState
 import io.github.lightheaded.lugu.core.model.formatClock
@@ -106,6 +104,11 @@ import io.github.lightheaded.lugu.core.ui.StatusStrip
 import io.github.lightheaded.lugu.playback.PlayerUiState
 import io.github.lightheaded.lugu.playback.ScanJump
 import io.github.lightheaded.lugu.playback.ScanSpeed
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +125,7 @@ fun PlayerScreen(
     val startingDetails by viewModel.startingDetails.collectAsStateWithLifecycle()
     // The item that was asked for, not the one the player still holds while it loads.
     val header = playerHeader(nowPlaying, starting, startingDetails)
+    val series by viewModel.seriesLine.collectAsStateWithLifecycle()
     val rewindNotice by viewModel.rewindNotice.collectAsStateWithLifecycle()
     val continuation by viewModel.continuation.collectAsStateWithLifecycle()
     val sleep by viewModel.sleepTimer.collectAsStateWithLifecycle()
@@ -352,6 +356,7 @@ fun PlayerScreen(
                 LandscapePlayerContent(
                     padding = padding,
                     header = header,
+                    series = series,
                     state = state,
                     settings = settings,
                     sleep = sleep,
@@ -376,6 +381,7 @@ fun PlayerScreen(
                 PortraitPlayerContent(
                     padding = padding,
                     header = header,
+                    series = series,
                     state = state,
                     settings = settings,
                     sleep = sleep,
@@ -430,6 +436,7 @@ fun PlayerScreen(
 private fun PortraitPlayerContent(
     padding: PaddingValues,
     header: PlayerHeader,
+    series: SeriesLine?,
     state: PlayerUiState,
     settings: PlayerSettings,
     sleep: SleepTimerState,
@@ -482,6 +489,8 @@ private fun PortraitPlayerContent(
             enabled = header.titleLink != null,
             onOpen = { header.titleLink?.let(onOpenLink) },
             onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
+            series = series,
+            onOpenSeries = { series?.link?.let(onOpenLink) },
         )
 
         state.chapter?.let { chapter ->
@@ -579,6 +588,7 @@ private fun PortraitPlayerContent(
 private fun LandscapePlayerContent(
     padding: PaddingValues,
     header: PlayerHeader,
+    series: SeriesLine?,
     state: PlayerUiState,
     settings: PlayerSettings,
     sleep: SleepTimerState,
@@ -625,6 +635,8 @@ private fun LandscapePlayerContent(
                 enabled = header.titleLink != null,
                 onOpen = { header.titleLink?.let(onOpenLink) },
                 onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
+                series = series,
+                onOpenSeries = { series?.link?.let(onOpenLink) },
             )
         }
 
@@ -719,16 +731,18 @@ private fun CoverArt(
 }
 
 /**
- * The title and the credit under it, each a link of its own.
+ * The title, the credit under it, and the series under that.
  *
  * The title leads to the thing that plays: the book, or for a podcast the episode — see
  * [titleLink]. The credit leads to the author, or for a podcast to the show — see
- * [authorLink]. The credit is drawn in the primary colour when it leads somewhere, as the
- * links on the item page are, because nobody presses grey text to find out whether it
- * does anything. With no destination it stays grey and does not take a tap.
+ * [authorLink]. The series line leads to the series page. Each line that leads somewhere is
+ * drawn as a [PlayerTextLink], in the primary colour with a chevron, because nobody presses
+ * grey text to find out whether it does anything. With no destination it stays grey and
+ * does not take a tap.
  *
  * The credit line keeps its height when there is no credit, as `reservedSpace` does for a
  * message: the line under the title must not appear from nothing when "Starting…" fills it.
+ * The series line is left out for a book in no series and for every episode.
  */
 @Composable
 internal fun TitleAndAuthor(
@@ -737,6 +751,8 @@ internal fun TitleAndAuthor(
     enabled: Boolean,
     onOpen: () -> Unit,
     onOpenAuthor: (() -> Unit)? = null,
+    series: SeriesLine? = null,
+    onOpenSeries: () -> Unit = {},
 ) {
     Text(
         title,
@@ -752,18 +768,61 @@ internal fun TitleAndAuthor(
     // because an empty string measures shorter than one line.
     val shown = !author.isNullOrBlank()
     val linked = shown && enabled && onOpenAuthor != null
-    Text(
-        if (shown) author.orEmpty() else STARTING_LABEL,
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (linked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = when {
-            !shown -> Modifier.alpha(0f).clearAndSetSemantics {}
-            linked -> Modifier.clickable(onClick = { onOpenAuthor?.invoke() })
-            else -> Modifier
-        },
+    PlayerTextLink(
+        text = if (shown) author.orEmpty() else STARTING_LABEL,
+        onClick = if (linked) onOpenAuthor else null,
+        modifier = if (shown) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
     )
+    series?.let { line ->
+        PlayerTextLink(text = line.text, onClick = onOpenSeries)
+    }
+}
+
+/** The height of one link line: more than the text, so a thumb can find it. */
+private val LINK_LINE_HEIGHT = 36.dp
+
+/**
+ * One line of text that leads somewhere, or the same line as plain text.
+ *
+ * A link is in the primary colour with a chevron after it, and its whole line takes the tap.
+ * Plain text is grey and has no chevron. Both have the same height, so a line that becomes
+ * a link, or stops being one, moves nothing.
+ */
+@Composable
+internal fun PlayerTextLink(
+    text: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+) {
+    val color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .heightIn(min = LINK_LINE_HEIGHT)
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 8.dp),
+    ) {
+        Text(
+            text,
+            style = style,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            // Takes what is left after the chevron, so a long name ellipsizes and the
+            // chevron stays on screen.
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (onClick != null) {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
 }
 
 /** The current chapter, and the way into the chapter list. */

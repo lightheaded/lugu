@@ -903,6 +903,29 @@ interface ItemSeriesDao {
     fun observeForItem(serverId: String, userId: String, itemId: String): Flow<List<ItemSeriesEntity>>
 
     /**
+     * Every series this item is in, each with the number of books its series page lists.
+     *
+     * The count is taken with the same join as [LibraryItemDao.observeBySeries], so "Book 2
+     * of 3" on the player names exactly the three books that a tap on the line shows. It
+     * counts the books in the mirror, not the books the author wrote: a library that holds
+     * three of five says three.
+     */
+    @Query(
+        """
+        SELECT s.seriesName AS name, s.sequence AS sequence,
+            (SELECT COUNT(*) FROM item_series c
+                INNER JOIN library_item i
+                    ON i.serverId = c.serverId AND i.userId = c.userId AND i.id = c.libraryItemId
+                WHERE c.serverId = s.serverId AND c.userId = s.userId AND c.seriesName = s.seriesName
+            ) AS bookCount
+        FROM item_series s
+        WHERE s.serverId = :serverId AND s.userId = :userId AND s.libraryItemId = :itemId
+        ORDER BY s.sequence IS NULL, s.sequence, s.serverRank IS NULL, s.serverRank, s.seriesName
+        """,
+    )
+    fun observeWithCountsForItem(serverId: String, userId: String, itemId: String): Flow<List<SeriesCountRow>>
+
+    /**
      * Which of these items the server has already spoken for.
      *
      * Asked in one query rather than per item on purpose: the paged library sync calls
@@ -1728,6 +1751,12 @@ interface OutboxDao {
  * a single misfiled item.
  */
 data class BrowseGroup(val name: String, val itemCount: Int)
+
+/**
+ * One series of one book, with the book's number in it and how many books the series page
+ * lists. See [ItemSeriesDao.observeWithCountsForItem].
+ */
+data class SeriesCountRow(val name: String, val sequence: Double?, val bookCount: Int)
 
 /**
  * One thing part-heard: a book, or one episode of a podcast.

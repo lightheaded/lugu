@@ -97,4 +97,29 @@ class PlayerLinksTest {
         compose.onNodeWithText("Untitled").assertHasClickAction()
         compose.onNodeWithText("Someone").assertHasNoClickAction()
     }
+
+    @Test
+    fun `the series line opens the series page, and no series means no line`() {
+        val opened = mutableListOf<PlayerLink>()
+        val line = SeriesLine("The Breakwater · Book 2 of 3", PlayerLink.Group(BrowseKind.SERIES.id, "The Breakwater"))
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    TitleAndAuthor(
+                        title = "Lighthouse Falls",
+                        author = "James T. R. Corven",
+                        enabled = true,
+                        onOpen = {},
+                        onOpenAuthor = {},
+                        series = line,
+                        onOpenSeries = { opened += line.link },
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("The Breakwater · Book 2 of 3").assertHasClickAction().performClick()
+
+        assertThat(opened).containsExactly(PlayerLink.Group(BrowseKind.SERIES.id, "The Breakwater"))
+    }
 }

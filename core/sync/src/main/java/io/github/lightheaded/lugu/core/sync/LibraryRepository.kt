@@ -28,6 +28,7 @@ import io.github.lightheaded.lugu.core.model.Library
 import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
+import io.github.lightheaded.lugu.core.model.SeriesPosition
 import io.github.lightheaded.lugu.core.model.SeriesRef
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -209,6 +210,15 @@ class LibraryRepository @Inject constructor(
     fun observeSeriesFor(account: ActiveAccount, itemId: String): Flow<List<SeriesRef>> =
         seriesDao.observeForItem(account.serverId, account.userId, itemId).map { rows ->
             rows.map { SeriesRef(id = it.seriesId, name = it.seriesName, sequence = it.sequence) }
+        }
+
+    /**
+     * Every series this book belongs to, as [observeSeriesFor] lists them, each with how many
+     * books its series page holds. The player's "Book 2 of 3" line reads this.
+     */
+    fun observeSeriesPositions(account: ActiveAccount, itemId: String): Flow<List<SeriesPosition>> =
+        seriesDao.observeWithCountsForItem(account.serverId, account.userId, itemId).map { rows ->
+            rows.map { SeriesPosition(name = it.name, sequence = it.sequence, bookCount = it.bookCount) }
         }
 
     fun observeEpisodes(account: ActiveAccount, itemId: String): Flow<List<PodcastEpisode>> =

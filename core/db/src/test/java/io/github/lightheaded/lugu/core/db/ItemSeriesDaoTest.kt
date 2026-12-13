@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -270,5 +271,33 @@ class ItemSeriesDaoTest {
         assertThat(numbered.map { it.id }).containsExactly("wakes", "falls").inOrder()
         // And the proof that the primary column was not consulted: falls carries Riverton's.
         assertThat(numbered.last().seriesTitle).isEqualTo("Riverton")
+    }
+
+    /**
+     * The player says "Book 2 of 3", and a tap on that line opens the series page. The count
+     * has to be the number of books on that page, or the two screens disagree.
+     */
+    @Test
+    fun `an item's series come with the number of books the series page lists`() = runTest {
+        db.libraryItemDao().upsertAll(listOf(item("wakes"), item("falls"), item("dawn")))
+        val dao = db.itemSeriesDao()
+        dao.upsertAll(
+            listOf(
+                membership("wakes", "The Breakwater", 1.0),
+                membership("falls", "The Breakwater", 2.0),
+                membership("falls", "The Tidelands"),
+                membership("dawn", "Riverton", 1.0),
+                // A membership whose item the mirror does not hold is not on the series page.
+                membership("gone", "The Breakwater", 3.0),
+            ),
+        )
+
+        val rows = dao.observeWithCountsForItem(serverId, userId, "falls").first()
+
+        assertThat(rows).containsExactly(
+            SeriesCountRow(name = "The Breakwater", sequence = 2.0, bookCount = 2),
+            SeriesCountRow(name = "The Tidelands", sequence = null, bookCount = 1),
+        ).inOrder()
+        assertThat(dao.observeWithCountsForItem(serverId, userId, "nothing").first()).isEmpty()
     }
 }
