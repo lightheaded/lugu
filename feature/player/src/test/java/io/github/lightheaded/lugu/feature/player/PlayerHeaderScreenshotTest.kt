@@ -1,6 +1,7 @@
 package io.github.lightheaded.lugu.feature.player
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -67,7 +68,8 @@ class PlayerHeaderScreenshotTest {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 24.dp),
         ) {
-            PageDots(count = 2, current = 1, onSelect = {}, modifier = Modifier.height(16.dp))
+            PageDots(count = 2, current = 1, onSelect = {}, modifier = Modifier.height(PAGE_DOTS_HEIGHT))
+            Spacer(Modifier.height(PAGE_DOTS_GAP))
             PlayerDetailsPane(
                 details = PlayerDetails(
                     facts = listOf(

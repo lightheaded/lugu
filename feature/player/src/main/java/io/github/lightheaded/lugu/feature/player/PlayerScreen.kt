@@ -491,7 +491,7 @@ private fun PortraitPlayerContent(
              * measured last, from the height the rest leaves, and stays square. On a
              * normal phone that height is more than 80% of the width, so the cover is the
              * same size as before. On a small phone or at a large font it shrinks, and
-             * the transport stays on screen. The dots take the 16 dp that was a spacer.
+             * the transport stays on screen. The dots and the gap under them take 24 dp.
              */
             widthFraction = 0.8f,
             heightFraction = 1f,
@@ -765,12 +765,12 @@ private fun CoverCarousel(
 ) {
     val pageCount = if (header.titleLink != null) 2 else 1
     BoxWithConstraints(modifier, contentAlignment = Alignment.TopCenter) {
-        val side = min(maxWidth * widthFraction, (maxHeight - PAGE_DOTS_HEIGHT) * heightFraction)
+        val side = min(maxWidth * widthFraction, (maxHeight - PAGE_DOTS_HEIGHT - PAGE_DOTS_GAP) * heightFraction)
             .coerceAtLeast(0.dp)
         val pagesWidth = maxWidth + bleed * 2
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (savedPage == null) {
-                Spacer(Modifier.height(PAGE_DOTS_HEIGHT + side))
+                Spacer(Modifier.height(PAGE_DOTS_HEIGHT + PAGE_DOTS_GAP + side))
                 return@Column
             }
             // A new state when the page count changes: an item that starts has one page
@@ -788,6 +788,7 @@ private fun CoverCarousel(
                     onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
                     modifier = Modifier.height(PAGE_DOTS_HEIGHT),
                 )
+                Spacer(Modifier.height(PAGE_DOTS_GAP))
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.requiredWidth(pagesWidth).height(side),
@@ -862,7 +863,10 @@ internal fun pageDotsDescription(current: Int, count: Int): String =
 private fun pageName(page: Int): String = PAGE_NAMES.getOrElse(page) { "page ${page + 1}" }
 
 /** The dots' row: the 16 dp that the cover always had above it. */
-private val PAGE_DOTS_HEIGHT = 16.dp
+internal val PAGE_DOTS_HEIGHT = 16.dp
+
+/** Space between the dots and the pages, so the dots do not sit on the cover. */
+internal val PAGE_DOTS_GAP = 8.dp
 private val PAGE_DOT_SIZE = 8.dp
 
 /**
@@ -980,12 +984,13 @@ internal fun PlayerTextLink(
     plainColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClickLabel: String? = null,
     chevronSize: Dp = 18.dp,
+    minHeight: Dp = LINK_LINE_HEIGHT,
 ) {
     val color = if (onClick != null) MaterialTheme.colorScheme.primary else plainColor
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .heightIn(min = LINK_LINE_HEIGHT)
+            .heightIn(min = minHeight)
             .clip(RoundedCornerShape(8.dp))
             .then(
                 if (onClick != null) {

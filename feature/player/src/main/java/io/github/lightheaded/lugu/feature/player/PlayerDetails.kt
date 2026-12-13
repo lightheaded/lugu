@@ -1,10 +1,14 @@
 package io.github.lightheaded.lugu.feature.player
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +17,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
@@ -30,9 +35,9 @@ import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.NoteStyle
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
 import io.github.lightheaded.lugu.core.model.ShowNotes
-import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.model.formatLength
 import io.github.lightheaded.lugu.core.model.parseShowNotes
+import io.github.lightheaded.lugu.core.sync.BrowseKind
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -145,7 +150,9 @@ internal fun PlayerDetailsPane(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            details.facts.forEach { fact -> FactRow(fact, onOpenLink) }
+            if (details.facts.isNotEmpty()) {
+                Column { details.facts.forEach { fact -> FactRow(fact, onOpenLink) } }
+            }
             if (!details.description.isEmpty) {
                 Text(
                     "About",
@@ -171,31 +178,51 @@ internal fun PlayerDetailsPane(
 }
 
 /**
- * A label and its value. A value with a link is a [PlayerTextLink], in the accent colour with
- * a chevron, as on the rest of Now playing. It keeps the left edge of the plain values: the
- * link's own padding is taken back, so the words line up and only the tap area is wider.
+ * A label and its value on one line, the label in a fixed column so that the values line up.
+ * A value with a link is a [PlayerTextLink], in the accent colour with a chevron, as on the rest
+ * of Now playing. It keeps the left edge of the plain values: the link's own padding is taken
+ * back, so the words line up and only the tap area is wider. Every row has the same
+ * [FACT_ROW_HEIGHT], link or not, so the rows keep one rhythm. It is less than a link line
+ * elsewhere on Now playing, because the card holds many rows and a full-width row is still easy
+ * to hit. A long value wraps in its own column.
  */
 @Composable
 private fun FactRow(fact: DetailFact, onOpenLink: (PlayerLink) -> Unit) {
     // One node, so a screen reader says the label and the value together.
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FACT_ROW_HEIGHT)
+            .semantics(mergeDescendants = true) {},
+    ) {
         Text(
             fact.label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(FACT_LABEL_WIDTH).padding(end = 8.dp),
         )
         val link = fact.link
         if (link == null) {
-            Text(fact.value, style = MaterialTheme.typography.bodyMedium)
+            Text(fact.value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         } else {
-            PlayerTextLink(
-                text = fact.value,
-                onClick = { onOpenLink(link) },
-                modifier = Modifier.offset(x = (-8).dp),
-            )
+            Box(Modifier.weight(1f)) {
+                PlayerTextLink(
+                    text = fact.value,
+                    onClick = { onOpenLink(link) },
+                    minHeight = FACT_ROW_HEIGHT,
+                    modifier = Modifier.offset(x = (-8).dp),
+                )
+            }
         }
     }
 }
+
+/** Wide enough for "Written by" and "Published" at the normal font size. */
+private val FACT_LABEL_WIDTH = 96.dp
+
+/** The height of one fact row. */
+private val FACT_ROW_HEIGHT = 28.dp
 
 /**
  * The description, with its bold, italic and links. A link is underlined as well as coloured:
