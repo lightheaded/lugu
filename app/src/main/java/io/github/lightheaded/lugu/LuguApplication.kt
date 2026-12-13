@@ -100,6 +100,9 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
             // screen that held it being left. Finalising it now is what stops a stranded
             // row holding its bytes and its space forever, unseen by every screen.
             runCatching { downloadRepository.sweepPendingDeletes() }
+            // The download queue continues where it stopped: the next waiting item starts,
+            // and an item queued with no network asks for its manifest, or waits for one.
+            runCatching { downloadRepository.pumpQueue() }
             // Reclaiming space for finished books is opt-in and off by default, so this
             // does nothing at all unless someone asked for it.
             runCatching {

@@ -90,9 +90,48 @@ class AutoDownloadWorker @AssistedInject constructor(
     }
 }
 
+/**
+ * Runs the download queue once the phone is online.
+ *
+ * A download tap with no network puts the item into the queue with no manifest. This job
+ * waits for a network, asks the server for the manifests in queue order, and starts the
+ * first item. WorkManager keeps the job across a restart of the app or of the phone, so the
+ * queue does not depend on a screen that is open.
+ */
+@HiltWorker
+class DownloadQueueWorker @AssistedInject constructor(
+    @Assisted appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val downloadRepository: DownloadRepository,
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result =
+        when (runCatching { downloadRepository.pumpQueue() }.getOrNull()) {
+            // The network is up and the server still does not answer: try again later. The
+            // pump asks for this job again when it needs it, so a retry is all it needs.
+            PumpResult.WAITING_FOR_NETWORK, null -> Result.retry()
+            PumpResult.DONE -> Result.success()
+        }
+}
+
 object DownloadScheduler {
     private const val AUTO_DOWNLOAD_WORK = "lugu-auto-download"
     private const val AUTO_DOWNLOAD_NOW_WORK = "lugu-auto-download-now"
+    private const val QUEUE_WORK = "lugu-download-queue"
+
+    /**
+     * Runs the download queue when a network is there, also after a restart.
+     *
+     * Any network, whatever the Wi-Fi-only setting says: this asks the server for a small
+     * description of each item. The bytes themselves follow the setting, because Media3
+     * applies it. `KEEP`, so that many taps with no network make one job and not many.
+     */
+    fun resumeQueue(context: Context) {
+        val request = OneTimeWorkRequestBuilder<DownloadQueueWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(QUEUE_WORK, ExistingWorkPolicy.KEEP, request)
+    }
 
     /**
      * Unmetered and idle-friendly regardless of the Wi-Fi-only setting.

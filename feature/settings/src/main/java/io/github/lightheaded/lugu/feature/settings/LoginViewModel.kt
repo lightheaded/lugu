@@ -345,6 +345,8 @@ class LoginViewModel @Inject constructor(
                     // Feeds and download rules too: a pass during a lapse ended without a
                     // retry, and the periodic one may not come for hours.
                     DownloadScheduler.runNow(context)
+                    // Downloads that a lapse held in the queue can ask the server again.
+                    DownloadScheduler.resumeQueue(context)
                     // The reason for asking is history once the listener has answered it.
                     credentialLosses.acknowledge()
                     // Drop the password from memory the moment it is no longer needed.
@@ -410,6 +412,8 @@ class LoginViewModel @Inject constructor(
                     // route gives.
                     SyncScheduler.flushNow(context)
                     DownloadScheduler.runNow(context)
+                    // Downloads that a lapse held in the queue can ask the server again.
+                    DownloadScheduler.resumeQueue(context)
                     credentialLosses.acknowledge()
                     _state.update { LoginUiState(signedIn = true) }
                 }

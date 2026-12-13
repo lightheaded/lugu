@@ -12,10 +12,13 @@ import io.github.lightheaded.lugu.core.api.toDomain
 import io.github.lightheaded.lugu.core.db.DownloadDao
 import io.github.lightheaded.lugu.core.db.DownloadEntity
 import io.github.lightheaded.lugu.core.db.DownloadState
+import io.github.lightheaded.lugu.core.db.EpisodeDao
+import io.github.lightheaded.lugu.core.db.LibraryItemDao
 import io.github.lightheaded.lugu.core.db.ProgressDao
 import io.github.lightheaded.lugu.core.db.episodeKeyOf
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.ActiveAccount
+import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.Clock
 import io.github.lightheaded.lugu.core.sync.DownloadPrefs
 import javax.inject.Inject
@@ -24,8 +27,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -40,10 +46,44 @@ data class DownloadStatus(
     val bytesDownloaded: Long,
     val bytesTotal: Long,
     val error: String?,
+    /** False while a row queued with no network still waits for its manifest. */
+    val hasManifest: Boolean = true,
+    /** The place in the download queue. Only the order has a meaning. */
+    val queuePosition: Long = 0,
 ) {
     val isComplete: Boolean get() = state == DownloadState.COMPLETED
+
+    /** Media3 holds it: it downloads now, or it waits for the network or for power. */
     val isActive: Boolean get() = state == DownloadState.DOWNLOADING || state == DownloadState.QUEUED
     val isFailed: Boolean get() = state == DownloadState.FAILED
+
+    /** In lugu's own queue, and waiting for its turn. */
+    val isWaiting: Boolean get() = state == DownloadState.WAITING
+
+    /** Queued while the server could not be reached. It starts when the network comes back. */
+    val waitsForNetwork: Boolean get() = isWaiting && !hasManifest
+    val isPaused: Boolean get() = state == DownloadState.PAUSED
+
+    /** Not complete and not failed: the item is somewhere in the queue. */
+    val isQueued: Boolean get() = isActive || isWaiting || isPaused
+}
+
+/** What a download tap did. */
+enum class DownloadQueued {
+    /** The item is in the queue with its manifest. It starts when its turn comes. */
+    QUEUED,
+
+    /** The server could not be reached. The item waits in the queue for the network. */
+    WAITING_FOR_NETWORK,
+}
+
+/** What one pass of the queue pump did. */
+enum class PumpResult {
+    /** Nothing to start, or an item was given to Media3. */
+    DONE,
+
+    /** The head of the queue needs the server, and the server could not be reached. */
+    WAITING_FOR_NETWORK,
 }
 
 /** Refused before anything is enqueued, so the reason can be shown rather than guessed at. */
@@ -159,15 +199,33 @@ class DownloadRepository @Inject constructor(
     private val engine: DownloadEngine,
     private val coverStore: CoverStore,
     private val clock: Clock,
+    private val authRepository: AuthRepository,
+    private val itemDao: LibraryItemDao,
+    private val episodeDao: EpisodeDao,
 ) {
     /**
-     * Outlives every screen, for [finalizeDeferredLater] only. A screen closed inside its
-     * undo window still owes the delete, and its own scope is already cancelled by then.
+     * Outlives every screen: for [finalizeDeferredLater], and for the queue pump that each
+     * settled file starts. A screen closed inside its undo window still owes the delete, and
+     * its own scope is already cancelled by then.
      */
     private val lateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** One pump at a time, so two events cannot give Media3 two items. */
+    private val pumpLock = Mutex()
+
+    init {
+        // When an item completes, fails or stops, the next one in the queue starts.
+        lateScope.launch {
+            engine.settled.conflate().collect { runCatching { pumpQueue() } }
+        }
+    }
+
     fun observeAll(account: ActiveAccount): Flow<List<DownloadStatus>> =
         downloadDao.observeAll(account.serverId, account.userId).map { rows -> rows.map { it.toStatus() } }
+
+    /** The download queue of [account]: what Media3 holds first, then what waits, in order. */
+    fun observeQueue(account: ActiveAccount): Flow<List<DownloadStatus>> =
+        downloadDao.observeQueue(account.serverId, account.userId).map { rows -> rows.map { it.toStatus() } }
 
     fun observeForItem(account: ActiveAccount, itemId: String): Flow<List<DownloadStatus>> =
         downloadDao.observeForItem(account.serverId, account.userId, itemId)
@@ -239,12 +297,85 @@ class DownloadRepository @Inject constructor(
      *
      * Fails loudly on the storage cap rather than silently filling a phone: the estimate
      * is the item's own reported size, checked before a single byte is fetched.
+     *
+     * With no network, or with a session that ended, the tap is not a failure. The item goes
+     * into the queue with no manifest, and the queue asks the server for it when the network
+     * comes back ([DownloadScheduler.resumeQueue]). The network stack's own words, such as
+     * an unresolved host name, never reach the screen for this case.
      */
-    suspend fun download(account: ActiveAccount, itemId: String, episodeId: String?): Result<Unit> = runCatching {
-        val settings = downloadPrefs.current()
-        val dto = client.item(itemId, expanded = true)
-        val domain = dto.toDomain()
+    suspend fun download(account: ActiveAccount, itemId: String, episodeId: String?): Result<DownloadQueued> = runCatching {
+        val dto = try {
+            client.item(itemId, expanded = true)
+        } catch (failure: Exception) {
+            if (DownloadQueue.isWaitForNetwork(failure) || DownloadQueue.isSessionEnded(failure)) {
+                queueWithoutManifest(account, itemId, episodeId)
+                return@runCatching DownloadQueued.WAITING_FOR_NETWORK
+            }
+            throw failure
+        }
+        val prepared = prepare(account, dto, itemId, episodeId)
         val episodeKey = episodeKeyOf(episodeId)
+        val existing = downloadDao.get(account.serverId, account.userId, itemId, episodeKey)
+
+        // The row lands before the requests do, so a screen shows "queued" the instant
+        // the button is pressed rather than after the first byte arrives. A retry keeps the
+        // place that the row had in the queue.
+        downloadDao.upsert(
+            DownloadEntity(
+                serverId = account.serverId,
+                userId = account.userId,
+                libraryItemId = itemId,
+                episodeKey = episodeKey,
+                title = prepared.title,
+                author = prepared.author,
+                mediaType = prepared.mediaType,
+                state = DownloadState.WAITING,
+                tracksJson = AbsJson.encodeToString(DownloadManifest.serializer(), prepared.manifest),
+                durationSec = prepared.durationSec,
+                bytesTotal = prepared.estimatedBytes,
+                bytesDownloaded = 0,
+                percent = 0f,
+                requestedAtMs = clock.nowMs(),
+                completedAtMs = 0,
+                error = null,
+                queuePosition = existing?.takeIf { it.isInQueue() }?.queuePosition ?: downloadDao.nextQueuePosition(),
+            ),
+        )
+        pumpQueue()
+
+        // The picture, kept for as long as the audio is. Last, and unable to fail the
+        // download: a cover is how a book is recognised offline, but a book with no cover
+        // still plays, and an item whose server simply has no artwork is an ordinary state
+        // rather than an error. Doing it here rather than in the engine is deliberate — this
+        // is the one place that already holds the item id and knows a download was accepted.
+        runCatching { coverStore.fetch(itemId) }
+        DownloadQueued.QUEUED
+    }
+
+    /** The manifest and the facts of a row, after every refusal has been checked. */
+    private class Prepared(
+        val manifest: DownloadManifest,
+        val title: String,
+        val author: String?,
+        val mediaType: String,
+        val durationSec: Double,
+        val estimatedBytes: Long,
+    )
+
+    /**
+     * Builds the manifest from the server's answer, and refuses an item that cannot be kept.
+     *
+     * Used at the tap and again when the queue resolves a row that was queued with no
+     * network, so both paths refuse for the same reasons.
+     */
+    private suspend fun prepare(
+        account: ActiveAccount,
+        dto: io.github.lightheaded.lugu.core.api.LibraryItemDto,
+        itemId: String,
+        episodeId: String?,
+    ): Prepared {
+        val settings = downloadPrefs.current()
+        val domain = dto.toDomain()
 
         val manifest = if (episodeId != null) {
             ManifestBuilder.forEpisode(dto, episodeId, account.baseUrl)
@@ -266,47 +397,191 @@ class DownloadRepository @Inject constructor(
         }
 
         val estimatedBytes = estimateBytes(manifest, domain.durationSec)
-        // Pending-delete bytes are not charged: those files are on their way out, and a
-        // download waiting on the same space a delete just freed must not be refused for
-        // bytes that are, in effect, already gone.
-        val usedBytes = StorageCap.chargeableBytes(downloadCache.bytesUsed(), downloadDao.pendingDeleteBytes())
-        if (usedBytes + estimatedBytes > settings.storageCapBytes) {
-            throw DownloadRefusedException(
-                DownloadRefusal.OverStorageCap(usedBytes, settings.storageCapBytes, estimatedBytes),
-            )
-        }
+        checkCap(estimatedBytes, settings.storageCapBytes)
 
         val durationSec = if (episodeId != null) {
             manifest.tracks.sumOf { it.durationSec }
         } else {
             domain.durationSec
         }
+        return Prepared(
+            manifest = manifest,
+            title = titleFor(dto, episodeId) ?: domain.title,
+            author = domain.authorName,
+            mediaType = if (episodeId != null) MediaType.PODCAST.name else domain.mediaType.name,
+            durationSec = durationSec,
+            estimatedBytes = estimatedBytes,
+        )
+    }
 
-        // The row lands before the requests do, so a screen shows "queued" the instant
-        // the button is pressed rather than after the first byte arrives.
+    /**
+     * Refuses a download that does not fit under the cap.
+     *
+     * Checked at the tap, and again when the item's turn in the queue comes: the bytes of
+     * the items before it were not on disk yet at the tap.
+     */
+    private suspend fun checkCap(estimatedBytes: Long, capBytes: Long) {
+        // Pending-delete bytes are not charged: those files are on their way out, and a
+        // download waiting on the same space a delete just freed must not be refused for
+        // bytes that are, in effect, already gone.
+        val usedBytes = StorageCap.chargeableBytes(downloadCache.bytesUsed(), downloadDao.pendingDeleteBytes())
+        if (usedBytes + estimatedBytes > capBytes) {
+            throw DownloadRefusedException(DownloadRefusal.OverStorageCap(usedBytes, capBytes, estimatedBytes))
+        }
+    }
+
+    /**
+     * Puts a tap that could not reach the server into the queue.
+     *
+     * The title and the author come from the library mirror, so the queue can name the item
+     * before the server answers. The manifest, the size and the refusals come later, when
+     * the queue resolves the row.
+     */
+    private suspend fun queueWithoutManifest(account: ActiveAccount, itemId: String, episodeId: String?) {
+        val episodeKey = episodeKeyOf(episodeId)
+        val existing = downloadDao.get(account.serverId, account.userId, itemId, episodeKey)
+        // A row in the queue already is in the queue. A second tap must not reset it. A
+        // failed row is the exception: the tap is its retry.
+        if (existing != null && existing.isInQueue() && existing.state != DownloadState.FAILED) return
+        val item = runCatching { itemDao.byId(account.serverId, account.userId, itemId) }.getOrNull()
+        val episode = episodeId?.let { runCatching { episodeDao.byId(account.serverId, account.userId, it) }.getOrNull() }
         downloadDao.upsert(
             DownloadEntity(
                 serverId = account.serverId,
                 userId = account.userId,
                 libraryItemId = itemId,
                 episodeKey = episodeKey,
-                title = titleFor(dto, episodeId) ?: domain.title,
-                author = domain.authorName,
-                mediaType = if (episodeId != null) MediaType.PODCAST.name else domain.mediaType.name,
-                state = DownloadState.QUEUED,
-                tracksJson = AbsJson.encodeToString(DownloadManifest.serializer(), manifest),
-                durationSec = durationSec,
-                bytesTotal = estimatedBytes,
+                title = episode?.title?.takeIf { it.isNotBlank() } ?: item?.title ?: "",
+                author = item?.authorName,
+                mediaType = if (episodeId != null) MediaType.PODCAST.name else MediaType.BOOK.name,
+                state = DownloadState.WAITING,
+                tracksJson = "",
+                durationSec = episode?.durationSec ?: item?.durationSec ?: 0.0,
+                bytesTotal = 0,
                 bytesDownloaded = 0,
                 percent = 0f,
                 requestedAtMs = clock.nowMs(),
                 completedAtMs = 0,
                 error = null,
+                queuePosition = existing?.takeIf { it.state == DownloadState.FAILED }?.queuePosition
+                    ?: downloadDao.nextQueuePosition(),
             ),
         )
+        DownloadScheduler.resumeQueue(context)
+    }
 
+    /**
+     * Gives Media3 the next item of the queue, when Media3 holds no unfinished item.
+     *
+     * A row that was queued with no network first gets its manifest from the server. A row
+     * that the server refuses, or that does not fit under the cap now, fails with the
+     * refusal in its row, because no screen waits for the answer; the pump then goes on to
+     * the next row. If the server cannot be reached, the pump stops and asks
+     * [DownloadScheduler.resumeQueue] to run it again when the network comes back.
+     *
+     * Safe to call at any time and from anywhere: it reads the whole queue each time.
+     */
+    suspend fun pumpQueue(): PumpResult = pumpLock.withLock {
+        var result: PumpResult? = null
+        while (result == null) {
+            val active = authRepository.account()
+            val canAsk = active != null && authRepository.lapsedAccount() == null
+            val step = DownloadQueue.nextStep(downloadDao.queue()) { row ->
+                active != null && canAsk && row.serverId == active.serverId && row.userId == active.userId
+            }
+            when (step) {
+                DownloadQueue.Step.Idle -> result = PumpResult.DONE
+                is DownloadQueue.Step.Resolve -> {
+                    // The step is Resolve only for a row of the active account.
+                    if (active == null) {
+                        result = PumpResult.DONE
+                    } else if (!resolve(active, step.row)) {
+                        DownloadScheduler.resumeQueue(context)
+                        result = PumpResult.WAITING_FOR_NETWORK
+                    }
+                }
+                is DownloadQueue.Step.Start -> {
+                    start(step.row)
+                    // Loop once more: a row that failed the cap check goes on to the next one,
+                    // and a row that started makes the next step Idle.
+                }
+            }
+        }
+        result
+    }
+
+    /**
+     * Asks the server for the manifest of a row that was queued with no network.
+     *
+     * Returns false only if the server could not be reached. A refusal fails the row, with
+     * its reason, and returns true so that the pump goes on.
+     */
+    private suspend fun resolve(account: ActiveAccount, row: DownloadEntity): Boolean {
+        val episodeId = row.episodeKey.ifEmpty { null }
+        val prepared = try {
+            prepare(account, client.item(row.libraryItemId, expanded = true), row.libraryItemId, episodeId)
+        } catch (failure: Exception) {
+            if (DownloadQueue.isWaitForNetwork(failure) || DownloadQueue.isSessionEnded(failure)) return false
+            fail(row, failure.message ?: "The server did not send this item.")
+            return true
+        }
+        // The row can have been cancelled while the server answered.
+        val current = downloadDao.get(row.serverId, row.userId, row.libraryItemId, row.episodeKey)
+        if (current?.state != DownloadState.WAITING || current.hasManifest) return true
+        downloadDao.attachManifest(
+            serverId = row.serverId,
+            userId = row.userId,
+            itemId = row.libraryItemId,
+            episodeKey = row.episodeKey,
+            tracksJson = AbsJson.encodeToString(DownloadManifest.serializer(), prepared.manifest),
+            title = prepared.title,
+            author = prepared.author,
+            mediaType = prepared.mediaType,
+            durationSec = prepared.durationSec,
+            bytesTotal = prepared.estimatedBytes,
+        )
+        runCatching { coverStore.fetch(row.libraryItemId) }
+        return true
+    }
+
+    /** Hands the files of one waiting row to Media3, after a last check of the cap. */
+    private suspend fun start(row: DownloadEntity) {
+        // Re-read, as the delete sweep does: a cancel can land between the query and here.
+        val current = downloadDao.get(row.serverId, row.userId, row.libraryItemId, row.episodeKey) ?: return
+        if (current.state != DownloadState.WAITING) return
+        val manifest = runCatching {
+            AbsJson.decodeFromString(DownloadManifest.serializer(), current.tracksJson)
+        }.getOrNull()
+        if (manifest == null || manifest.tracks.isEmpty()) {
+            fail(current, DownloadRefusedException(DownloadRefusal.NoAudioFiles).message.orEmpty())
+            return
+        }
+        val settings = downloadPrefs.current()
+        // The bytes that this row already holds, after a pause, are on disk and counted.
+        val stillNeeded = (current.bytesTotal - current.bytesDownloaded).coerceAtLeast(0)
+        try {
+            checkCap(stillNeeded, settings.storageCapBytes)
+        } catch (refused: DownloadRefusedException) {
+            fail(current, refused.message.orEmpty())
+            return
+        }
+
+        downloadDao.updateState(
+            serverId = current.serverId,
+            userId = current.userId,
+            itemId = current.libraryItemId,
+            episodeKey = current.episodeKey,
+            state = DownloadState.QUEUED,
+            bytesDownloaded = current.bytesDownloaded,
+            bytesTotal = current.bytesTotal,
+            percent = current.percent,
+            completedAtMs = 0,
+            error = null,
+        )
         engine.applyRequirements(settings.wifiOnly, settings.requiresCharging)
         manifest.tracks.forEach { track ->
+            // With no stop reason, which also clears the one that a pause or a cancel set,
+            // so that a file stopped part way continues from its bytes.
             DownloadService.sendAddDownload(
                 context,
                 LuguDownloadService::class.java,
@@ -314,16 +589,139 @@ class DownloadRepository @Inject constructor(
                     .setCustomCacheKey(track.cacheKey)
                     .setMimeType(track.mimeType)
                     .build(),
+                androidx.media3.exoplayer.offline.Download.STOP_REASON_NONE,
                 /* foreground = */ false,
             )
         }
+    }
 
-        // The picture, kept for as long as the audio is. Last, and unable to fail the
-        // download: a cover is how a book is recognised offline, but a book with no cover
-        // still plays, and an item whose server simply has no artwork is an ordinary state
-        // rather than an error. Doing it here rather than in the engine is deliberate — this
-        // is the one place that already holds the item id and knows a download was accepted.
-        runCatching { coverStore.fetch(itemId) }
+    private suspend fun fail(row: DownloadEntity, message: String) {
+        downloadDao.updateState(
+            serverId = row.serverId,
+            userId = row.userId,
+            itemId = row.libraryItemId,
+            episodeKey = row.episodeKey,
+            state = DownloadState.FAILED,
+            bytesDownloaded = row.bytesDownloaded,
+            bytesTotal = row.bytesTotal,
+            percent = row.percent,
+            completedAtMs = row.completedAtMs,
+            error = message,
+        )
+    }
+
+    /** Stops the files of a row that Media3 holds. The bytes stay, so the row can continue. */
+    private fun stopFiles(row: DownloadEntity) {
+        val manifest = runCatching {
+            AbsJson.decodeFromString(DownloadManifest.serializer(), row.tracksJson)
+        }.getOrNull() ?: return
+        manifest.tracks.forEach { track ->
+            runCatching {
+                DownloadService.sendSetStopReason(
+                    context,
+                    LuguDownloadService::class.java,
+                    track.cacheKey,
+                    DownloadEngine.STOP_REASON_PAUSED,
+                    /* foreground = */ false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Pauses one item of the queue. Its bytes stay on disk, and the next item starts.
+     *
+     * Returns false if the row was not in a state that can pause.
+     */
+    suspend fun pause(account: ActiveAccount, itemId: String, episodeId: String?): Boolean {
+        val row = downloadDao.get(account.serverId, account.userId, itemId, episodeKeyOf(episodeId)) ?: return false
+        if (!DownloadQueue.canPause(row.state)) return false
+        // The row first, then the stop: the stop comes back as a file event, and the engine
+        // leaves a paused row alone.
+        downloadDao.updateState(
+            serverId = row.serverId,
+            userId = row.userId,
+            itemId = row.libraryItemId,
+            episodeKey = row.episodeKey,
+            state = DownloadState.PAUSED,
+            bytesDownloaded = row.bytesDownloaded,
+            bytesTotal = row.bytesTotal,
+            percent = row.percent,
+            completedAtMs = row.completedAtMs,
+            error = null,
+        )
+        if (row.state != DownloadState.WAITING) stopFiles(row)
+        pumpQueue()
+        return true
+    }
+
+    /**
+     * Puts a paused item back into the queue, in its old place.
+     *
+     * It does not jump ahead of the item that downloads now. It starts when its turn comes,
+     * from the bytes that it already has.
+     */
+    suspend fun resume(account: ActiveAccount, itemId: String, episodeId: String?) {
+        val row = downloadDao.get(account.serverId, account.userId, itemId, episodeKeyOf(episodeId)) ?: return
+        if (row.state != DownloadState.PAUSED) return
+        downloadDao.updateState(
+            serverId = row.serverId,
+            userId = row.userId,
+            itemId = row.libraryItemId,
+            episodeKey = row.episodeKey,
+            state = DownloadState.WAITING,
+            bytesDownloaded = row.bytesDownloaded,
+            bytesTotal = row.bytesTotal,
+            percent = row.percent,
+            completedAtMs = row.completedAtMs,
+            error = null,
+        )
+        if (!row.hasManifest) DownloadScheduler.resumeQueue(context)
+        pumpQueue()
+    }
+
+    /**
+     * Moves one item of [account]'s queue from [from] to [to].
+     *
+     * The indices count only the rows that wait their turn (waiting, paused and failed), in
+     * the order [observeQueue] gives them. The rows that Media3 holds already run, and a move
+     * does not stop them.
+     */
+    suspend fun moveInQueue(account: ActiveAccount, from: Int, to: Int) {
+        val movable = downloadDao.queue().filter {
+            it.serverId == account.serverId && it.userId == account.userId && !it.isHeldByMedia3()
+        }
+        val changed = DownloadQueue.reorder(movable, from, to)
+        if (changed.isNotEmpty()) downloadDao.setQueuePositions(changed)
+    }
+
+    /**
+     * Cancels an item of the queue, and keeps what Undo needs.
+     *
+     * The row is only marked pending-delete, as [deferDelete] marks a completed one: it
+     * leaves every screen at once, and its files, partial or none, stay on disk until
+     * [finalizeDeferred]. A row that Media3 held is stopped first, so it does not go on
+     * downloading during the undo window, and the next item starts. Returns the row as it
+     * stood, for [restoreDeferred], or null if there was no row in the queue.
+     */
+    suspend fun deferCancel(account: ActiveAccount, itemId: String, episodeId: String?): DownloadEntity? {
+        val row = downloadDao.get(account.serverId, account.userId, itemId, episodeKeyOf(episodeId)) ?: return null
+        if (row.state == DownloadState.COMPLETED || row.state == DownloadState.PENDING_DELETE) return null
+        downloadDao.updateState(
+            serverId = row.serverId,
+            userId = row.userId,
+            itemId = row.libraryItemId,
+            episodeKey = row.episodeKey,
+            state = DownloadState.PENDING_DELETE,
+            bytesDownloaded = row.bytesDownloaded,
+            bytesTotal = row.bytesTotal,
+            percent = row.percent,
+            completedAtMs = row.completedAtMs,
+            error = row.error,
+        )
+        if (row.isHeldByMedia3()) stopFiles(row)
+        pumpQueue()
+        return row
     }
 
     /**
@@ -340,6 +738,8 @@ class DownloadRepository @Inject constructor(
         val episodeKey = episodeKeyOf(episodeId)
         val row = downloadDao.get(account.serverId, account.userId, itemId, episodeKey) ?: return
         removeRow(row)
+        // A cancelled item makes room for the next one.
+        pumpQueue()
     }
 
     /**
@@ -387,7 +787,15 @@ class DownloadRepository @Inject constructor(
     suspend fun restoreDeferred(account: ActiveAccount, snapshot: DownloadEntity) {
         val current = downloadDao.get(account.serverId, account.userId, snapshot.libraryItemId, snapshot.episodeKey)
         if (current?.state != DownloadState.PENDING_DELETE) return
-        downloadDao.upsert(snapshot)
+        // A cancelled row that Media3 held was stopped, so it goes back as waiting, in its
+        // old place, and the pump gives it to Media3 again. A completed row is put back as
+        // it was. See [DownloadQueue.restoredState].
+        val restored = snapshot.copy(state = DownloadQueue.restoredState(snapshot.state))
+        downloadDao.upsert(restored)
+        if (restored.state == DownloadState.WAITING) {
+            if (!restored.hasManifest) DownloadScheduler.resumeQueue(context)
+            pumpQueue()
+        }
     }
 
     /**
@@ -563,7 +971,16 @@ class DownloadRepository @Inject constructor(
         bytesDownloaded = bytesDownloaded,
         bytesTotal = bytesTotal,
         error = error,
+        hasManifest = hasManifest,
+        queuePosition = queuePosition,
     )
+
+    private fun DownloadEntity.isHeldByMedia3() =
+        state == DownloadState.QUEUED || state == DownloadState.DOWNLOADING
+
+    /** Waiting, paused, held by Media3 or failed: not complete and not on its way out. */
+    private fun DownloadEntity.isInQueue() =
+        state != DownloadState.COMPLETED && state != DownloadState.PENDING_DELETE
 
     private companion object {
         /** ~64 kbps, the usual ballpark for a spoken-word m4b. */

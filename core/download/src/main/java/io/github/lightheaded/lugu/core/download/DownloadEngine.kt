@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +52,18 @@ class DownloadEngine @Inject constructor(
 
     /** Runs only while something is downloading; see [startTicking]. */
     private var tickerJob: Job? = null
+
+    private val fileEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * Fires after a file event has been folded into its row.
+     *
+     * The download queue listens: a row that has completed, failed or been stopped makes
+     * room for the next one. The engine does not start the next one itself, because the
+     * queue needs the server for a row that waits with no manifest, and the engine has no
+     * client. One buffered value is enough, since a listener reads the whole queue each time.
+     */
+    val settled: SharedFlow<Unit> = fileEvents
 
     private val downloadManagerLazy = lazy {
         DownloadManager(
@@ -122,6 +136,7 @@ class DownloadEngine @Inject constructor(
                 enforceStorageCap()
                 downloadDao.findAny(itemId, episodeKey)?.let { refresh(it, error) }
             }
+            fileEvents.tryEmit(Unit)
         }
         startTicking()
     }
@@ -213,6 +228,9 @@ class DownloadEngine @Inject constructor(
 
     /** Folds every file of one item into the single row the UI reads. */
     private suspend fun refresh(row: DownloadEntity, error: String? = null) {
+        // The queue owns these rows, not Media3. A waiting row has no file in the index, and
+        // the files of a paused row read as stopped: a fold would call either one a failure.
+        if (row.state in QUEUE_ONLY_STATES) return
         val manifest = runCatching {
             AbsJson.decodeFromString(DownloadManifest.serializer(), row.tracksJson)
         }.getOrNull() ?: return
@@ -248,21 +266,31 @@ class DownloadEngine @Inject constructor(
         )
     }
 
-    private companion object {
+    internal companion object {
+        /** See [refresh]. Also the pending-delete rows, whose files must not be touched. */
+        private val QUEUE_ONLY_STATES = setOf(DownloadState.WAITING, DownloadState.PAUSED, DownloadState.PENDING_DELETE)
+
+        /**
+         * The stop reason of a file that the listener paused, or whose item was cancelled
+         * and can still be undone. Not [STOP_REASON_OVER_CAP]: the fold reads that one as
+         * the storage cap, and the row of a paused file never reaches the fold.
+         */
+        const val STOP_REASON_PAUSED = 2
+
         /**
          * Three at a time. Higher numbers do not finish a book sooner on a phone
          * connection and do make the progress bar jump around between files.
          */
-        const val MAX_PARALLEL_DOWNLOADS = 3
+        private const val MAX_PARALLEL_DOWNLOADS = 3
 
         /** Matches the download notification's own update interval; a bar that moves once a second reads as alive. */
-        const val PROGRESS_TICK_MS = 1_000L
+        private const val PROGRESS_TICK_MS = 1_000L
 
         /**
          * The only stop reason lugu ever sets, which is what lets [DownloadAggregation] read
          * a stopped file as "ran into the storage cap" with no ambiguity. Any value but zero
          * would do; a recognisable one makes a dump of the download index legible.
          */
-        const val STOP_REASON_OVER_CAP = 1
+        private const val STOP_REASON_OVER_CAP = 1
     }
 }
