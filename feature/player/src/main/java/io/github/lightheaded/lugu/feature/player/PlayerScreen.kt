@@ -513,6 +513,8 @@ private fun PortraitPlayerContent(
             title = header.title,
             author = header.credit,
             enabled = header.titleLink != null,
+            onOpen = header.titleLink?.let { link -> { onOpenLink(link) } },
+            openLabel = header.titleLink?.let(::itemPageLabel),
             onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
             series = series,
             onOpenSeries = { series?.link?.let(onOpenLink) },
@@ -660,6 +662,8 @@ private fun LandscapePlayerContent(
                 title = header.title,
                 author = header.credit,
                 enabled = header.titleLink != null,
+                onOpen = header.titleLink?.let { link -> { onOpenLink(link) } },
+                openLabel = header.titleLink?.let(::itemPageLabel),
                 onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
                 series = series,
                 onOpenSeries = { series?.link?.let(onOpenLink) },
@@ -788,8 +792,7 @@ internal fun CoverDetailsToggle(
 
 /** The cover art. The biggest thing on the screen, and it looks like the book, so it goes
  * where the book does: the book's page, or for a podcast the episode's page (see [titleLink]).
- * The title under it is plain text, so the cover is the one way there from the top of the
- * screen, and the details view has the same link in words. Clipped first, so the ripple
+ * The title under it goes to the same page, as a link. Clipped first, so the ripple
  * follows the corners rather than the square behind them. [modifier] carries the size, which
  * differs between portrait and landscape. */
 @Composable
@@ -819,14 +822,13 @@ private fun CoverArt(
 /**
  * The title, the credit under it, and the series under that.
  *
- * The title is plain text and takes no tap. It used to lead to the item, with nothing to show
- * it, beside a credit that looked the same and led somewhere else. The cover leads to the item
- * now, and the details view says so in words. The credit leads to the author, or for a podcast
- * to the show — see [authorLink]. The series line leads to the series page. Each line that
- * leads somewhere is
- * drawn as a [PlayerTextLink], in the primary colour with a chevron, because nobody presses
- * grey text to find out whether it does anything. With no destination it stays grey and
- * does not take a tap.
+ * The title leads to the thing that plays: the book, or for a podcast the episode — see
+ * [titleLink]. The cover leads to the same page. The credit leads to the author, or for a
+ * podcast to the show — see [authorLink]. The series line leads to the series page. Each line
+ * that leads somewhere is drawn as a [PlayerTextLink], in the primary colour with a chevron,
+ * because nobody presses plain text to find out whether it does anything. The title is the
+ * same kind of link in a larger size. With no destination a line is plain and does not take
+ * a tap: the title in the text colour, the others in grey.
  *
  * The credit line keeps its height when there is no credit, as `reservedSpace` does for a
  * message: the line under the title must not appear from nothing when "Starting…" fills it.
@@ -837,16 +839,21 @@ internal fun TitleAndAuthor(
     title: String,
     author: String?,
     enabled: Boolean,
+    onOpen: (() -> Unit)? = null,
+    openLabel: String? = null,
     onOpenAuthor: (() -> Unit)? = null,
     series: SeriesLine? = null,
     onOpenSeries: () -> Unit = {},
 ) {
-    Text(
-        title,
+    PlayerTextLink(
+        text = title,
+        onClick = if (enabled) onOpen else null,
         style = MaterialTheme.typography.headlineSmall,
-        textAlign = TextAlign.Center,
         maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        plainColor = MaterialTheme.colorScheme.onSurface,
+        onClickLabel = openLabel,
+        chevronSize = 24.dp,
     )
     // The credit line is always one line tall. An item with no author keeps the empty
     // line, so "Starting…" can appear in it while the next item starts and push nothing
@@ -864,7 +871,7 @@ internal fun TitleAndAuthor(
     }
 }
 
-/** What the cover says it does to a screen reader: "Open book page". */
+/** What the cover and the title say they do to a screen reader: "Open book page". */
 internal fun itemPageLabel(link: PlayerLink): String = when (link) {
     is PlayerLink.Episode -> "Open episode page"
     is PlayerLink.Item -> "Open book page"
@@ -887,21 +894,33 @@ internal fun PlayerTextLink(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     style: TextStyle = MaterialTheme.typography.bodyMedium,
+    maxLines: Int = 1,
+    textAlign: TextAlign? = null,
+    plainColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    onClickLabel: String? = null,
+    chevronSize: Dp = 18.dp,
 ) {
-    val color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val color = if (onClick != null) MaterialTheme.colorScheme.primary else plainColor
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .heightIn(min = LINK_LINE_HEIGHT)
             .clip(RoundedCornerShape(8.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 8.dp),
     ) {
         Text(
             text,
             style = style,
             color = color,
-            maxLines = 1,
+            maxLines = maxLines,
+            textAlign = textAlign,
             overflow = TextOverflow.Ellipsis,
             // Takes what is left after the chevron, so a long name ellipsizes and the
             // chevron stays on screen.
@@ -912,7 +931,7 @@ internal fun PlayerTextLink(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(chevronSize),
             )
         }
     }

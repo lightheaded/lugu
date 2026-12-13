@@ -76,7 +76,7 @@ class TitleAndAuthorHeightTest {
         }
 
         // The title is the only node with text, and nothing takes a click: the reserved line
-        // has no semantics, and the title is plain text.
+        // has no semantics, and the title is given no link.
         compose.onAllNodesWithText("", substring = true).assertCountEquals(1)
         compose.onAllNodes(hasClickAction()).assertCountEquals(0)
     }

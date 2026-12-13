@@ -97,6 +97,7 @@ class PlayerHeaderScreenshotTest {
                 title = "Lighthouse Falls",
                 author = "James T. R. Corven",
                 enabled = true,
+                onOpen = {},
                 onOpenAuthor = {},
                 series = SeriesLine(
                     "The Breakwater · Book 2 of 3",

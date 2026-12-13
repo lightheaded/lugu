@@ -2,10 +2,18 @@ package io.github.lightheaded.lugu.feature.player
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
@@ -58,7 +66,7 @@ class PlayerLinksTest {
     }
 
     @Test
-    fun `the title is plain text, and the credit of an episode opens the show`() {
+    fun `a tap on the title and a tap on the credit go to different places`() {
         val opened = mutableListOf<PlayerLink>()
         compose.setContent {
             // In a Column, as on the player: the composable emits its lines and no layout.
@@ -68,17 +76,60 @@ class PlayerLinksTest {
                         title = "Episode seven",
                         author = "Harbour Radio",
                         enabled = true,
+                        onOpen = { opened += titleLink("li_show", "ep_7") },
+                        openLabel = itemPageLabel(titleLink("li_show", "ep_7")),
                         onOpenAuthor = { opened += authorLink("li_show", "ep_7", "Harbour Radio")!! },
                     )
                 }
             }
         }
 
-        // The cover leads to the episode. The title looks plain, so it acts plain.
-        compose.onNodeWithText("Episode seven").assertHasNoClickAction()
+        compose.onNodeWithText("Episode seven").performClick()
         compose.onNodeWithText("Harbour Radio").performClick()
 
-        assertThat(opened).containsExactly(PlayerLink.Item("li_show"))
+        assertThat(opened).containsExactly(
+            PlayerLink.Episode("li_show", "ep_7"),
+            PlayerLink.Item("li_show"),
+        ).inOrder()
+    }
+
+    @Test
+    fun `the title says which page it opens`() {
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    TitleAndAuthor(
+                        title = "Lighthouse Falls",
+                        author = null,
+                        enabled = true,
+                        onOpen = {},
+                        openLabel = itemPageLabel(titleLink("li_book", null)),
+                    )
+                }
+            }
+        }
+
+        compose.onNode(hasText("Lighthouse Falls"), useUnmergedTree = true)
+            .onParent()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(
+                SemanticsMatcher("on-click label is Open book page") {
+                    it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open book page"
+                },
+            )
+    }
+
+    @Test
+    fun `a title with nowhere to go takes no tap`() {
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    TitleAndAuthor(title = "Starting", author = null, enabled = false, onOpen = {})
+                }
+            }
+        }
+
+        compose.onNodeWithText("Starting").assertHasNoClickAction()
     }
 
     @Test
