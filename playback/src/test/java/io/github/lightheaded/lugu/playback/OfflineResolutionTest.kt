@@ -89,6 +89,7 @@ class OfflineResolutionTest {
 
     private lateinit var db: LuguDatabase
     private lateinit var resolver: MediaResolver
+    private lateinit var progressRepository: ProgressRepository
 
     @Before
     fun setUp() {
@@ -106,7 +107,7 @@ class OfflineResolutionTest {
         val downloadCache = DownloadCache(context = context, okHttpClient = okHttp)
         val downloadPrefs = DownloadPrefs(context = context)
 
-        val progressRepository = ProgressRepository(
+        progressRepository = ProgressRepository(
             client = client,
             progressDao = db.progressDao(),
             outboxDao = db.outboxDao(),
@@ -253,6 +254,43 @@ class OfflineResolutionTest {
 
         assertThat(resolved.startPositionSec).isEqualTo(842.5)
         assertThat(resolved.session.startTimeSec).isEqualTo(842.5)
+    }
+
+    /**
+     * A finished book sits at its end, and a start there played one second and stopped. It
+     * starts again at 0, and the resolve writes nothing: the mark goes with the first
+     * position that the new listening writes.
+     */
+    @Test
+    fun `a finished download starts again from the start`() = runTest {
+        seedDownload(state = DownloadState.COMPLETED)
+        db.progressDao().upsert(progress(currentTimeSec = 1_800.0).copy(isFinished = true, progress = 1.0))
+
+        val resolved = resolver.resolve(account, ITEM, episodeId = null).getOrThrow()
+
+        assertThat(resolved.startPositionSec).isEqualTo(0.0)
+        assertThat(resolved.session.startTimeSec).isEqualTo(0.0)
+        assertThat(resolved.restartedFromSec).isEqualTo(1_800.0)
+        val row = db.progressDao().get(account.serverId, account.userId, ITEM, "")!!
+        assertThat(row.isFinished).isTrue()
+        assertThat(row.currentTimeSec).isEqualTo(1_800.0)
+    }
+
+    /**
+     * Once the new listening has written a position, the next press resumes there. Without
+     * the cleared mark, every press would start the book at 0 again.
+     */
+    @Test
+    fun `a restarted book resumes where the new listening got to`() = runTest {
+        seedDownload(state = DownloadState.COMPLETED)
+        db.progressDao().upsert(progress(currentTimeSec = 1_800.0).copy(isFinished = true, progress = 1.0))
+        resolver.resolve(account, ITEM, episodeId = null).getOrThrow()
+
+        progressRepository.record(account, ITEM, null, positionSec = 300.0, durationSec = 1_800.0, force = true)
+        val again = resolver.resolve(account, ITEM, episodeId = null).getOrThrow()
+
+        assertThat(again.startPositionSec).isEqualTo(300.0)
+        assertThat(again.restartedFromSec).isNull()
     }
 
     /** Chapters cached with the item are the offline chapters, with no round trip. */

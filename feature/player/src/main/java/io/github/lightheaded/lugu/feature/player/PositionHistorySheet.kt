@@ -191,6 +191,7 @@ private fun jumpLabel(reason: String): String = when (reason) {
     "rewind-on-resume" -> "Rewind on resume"
     "restore" -> "Restored from history"
     "other-device" -> "From another device"
+    "from-start" -> "Played from the start"
     else -> reason
 }
 

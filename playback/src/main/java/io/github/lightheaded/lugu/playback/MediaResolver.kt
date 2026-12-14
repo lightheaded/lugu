@@ -38,6 +38,8 @@ data class ResolvedMedia(
     val isOffline: Boolean = false,
     /** Set when the item plays before the server was asked about its position. */
     val positionCheck: PositionCheck? = null,
+    /** The stored position of a finished item that starts again from 0. See [PlayStartPoints]. */
+    val restartedFromSec: Double? = null,
 )
 
 /**
@@ -98,8 +100,13 @@ class MediaResolver @Inject constructor(
 
         // The server puts the resolved position on the session, but our own resolution
         // ran first and may have adopted a newer one; local Room is the source of truth.
-        val localProgress = progressRepository.get(account, itemId, episodeId)
-        val startSec = localProgress?.currentTimeSec ?: session.startTimeSec
+        // A finished item starts again at 0 rather than at its end. Read after the pull, so
+        // that a finish from another device that the pull adopted counts too.
+        val start = PlayStartPoints.forPlay(
+            progressRepository.get(account, itemId, episodeId),
+            fallbackSec = session.startTimeSec,
+        )
+        val startSec = start.positionSec
 
         val duration = AbsoluteTiming.totalDurationSec(session.tracks, session.durationSec)
         // Through lugu's own provider rather than as a server URL: the metadata on a session
@@ -150,7 +157,9 @@ class MediaResolver @Inject constructor(
             mediaItems = items,
             startPositionSec = startSec,
             ledgerId = ledgerId,
-            jump = jump,
+            // A jump to a finished copy is moot when the item starts again from 0.
+            jump = jump.takeIf { start.restartedFromSec == null },
+            restartedFromSec = start.restartedFromSec,
         )
     }
 
@@ -173,7 +182,8 @@ class MediaResolver @Inject constructor(
         val tracks = manifest.toAudioTracks().takeIf { it.isNotEmpty() } ?: return null
 
         val duration = AbsoluteTiming.totalDurationSec(tracks, row.durationSec)
-        val startSec = progressRepository.get(account, itemId, episodeId)?.currentTimeSec ?: 0.0
+        val start = PlayStartPoints.forPlay(progressRepository.get(account, itemId, episodeId))
+        val startSec = start.positionSec
 
         val chapters = runCatching {
             libraryRepository.chapters(account, itemId).map {
@@ -244,6 +254,7 @@ class MediaResolver @Inject constructor(
             // Taken last, after everything that can fail: a hold with no start to
             // release it would delay this item's pushes for nothing.
             positionCheck = PositionCheck(progressRepository.holdPushes(account, itemId, episodeId)),
+            restartedFromSec = start.restartedFromSec,
         )
     }
 

@@ -373,6 +373,12 @@ private val EPISODES = listOf(
         DownloadStatus("li_pod", "ep_2", "", null, DownloadState.DOWNLOADING, 0.35f, 0, 0, null),
     ),
     EpisodeRow(episode("ep_3", "A quiet hour on 500 kHz", "2", "12", 41), null, null),
+    // Finished, so its play button is the Replay icon: a press plays it from the start.
+    EpisodeRow(
+        episode("ep_4", "Signal reports from the lightship", "2", "11", 63),
+        progress(1.0, 63 * 60.0).copy(isFinished = true),
+        null,
+    ),
 )
 
 /**

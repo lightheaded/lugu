@@ -59,6 +59,7 @@ class DefaultResumptionResolver @Inject constructor(
             ledgerId = resolved.ledgerId,
             isTranscoded = resolved.session.isTranscoded,
             positionCheck = resolved.positionCheck,
+            restartedFromSec = resolved.restartedFromSec,
         )
         stateHolder.setJump(resolved.jump)
 

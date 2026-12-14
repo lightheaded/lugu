@@ -236,12 +236,73 @@ class LatePositionCheckTest {
         assertThat(repository.get(account, ITEM, null)?.currentTimeSec).isEqualTo(1_800.0)
     }
 
-    private fun serverCopy(currentTime: Double) = MediaProgressDto(
+    /**
+     * A finished book that plays again starts at 0, and its first write clears the mark.
+     * The check after the start must keep that write when the server holds the finish this
+     * phone pushed, or the player would jump back to the end and stop.
+     */
+    @Test
+    fun `a restart keeps its new start against the finish this phone pushed`() = runTest {
+        repository.setFinished(account, ITEM, null, isFinished = true, fallbackDurationSec = 3_600.0)
+        val pushEntry = db.outboxDao().peek(account.serverId, account.userId).single()
+        assertThat(repository.flushEntry(pushEntry)).isTrue()
+        serverHolds = serverCopy(currentTime = 3_600.0, isFinished = true)
+
+        restartFirstWrite(atSec = 5.0)
+        val server = repository.fetchServerCopy(ITEM, null)
+        val resolution = repository.resolveAgainst(account, ITEM, null, server)
+
+        assertThat(resolution).isInstanceOf(ProgressResolution.KeepLocal::class.java)
+        repository.settle(account, ITEM, null, server, resolution)
+        val row = repository.get(account, ITEM, null)!!
+        assertThat(row.isFinished).isFalse()
+        assertThat(row.currentTimeSec).isEqualTo(5.0)
+    }
+
+    /** The same, for a finish that came from another device and that this phone adopted. */
+    @Test
+    fun `a restart keeps its new start against a finish this phone adopted`() = runTest {
+        serverHolds = serverCopy(currentTime = 3_600.0, isFinished = true)
+        val adopted = repository.fetchServerCopy(ITEM, null)
+        repository.settle(account, ITEM, null, adopted, repository.resolveAgainst(account, ITEM, null, adopted))
+        assertThat(repository.get(account, ITEM, null)?.isFinished).isTrue()
+
+        restartFirstWrite(atSec = 5.0)
+        val server = repository.fetchServerCopy(ITEM, null)
+
+        assertThat(repository.resolveAgainst(account, ITEM, null, server))
+            .isInstanceOf(ProgressResolution.KeepLocal::class.java)
+    }
+
+    /** A restart is not a licence to drop newer listening from another device. */
+    @Test
+    fun `newer listening from another device still wins over a restart`() = runTest {
+        repository.setFinished(account, ITEM, null, isFinished = true, fallbackDurationSec = 3_600.0)
+        val pushEntry = db.outboxDao().peek(account.serverId, account.userId).single()
+        assertThat(repository.flushEntry(pushEntry)).isTrue()
+
+        restartFirstWrite(atSec = 5.0)
+        serverHolds = serverCopy(currentTime = 1_200.0)
+        val server = repository.fetchServerCopy(ITEM, null)
+
+        assertThat(repository.resolveAgainst(account, ITEM, null, server))
+            .isInstanceOf(ProgressResolution.AdoptServer::class.java)
+    }
+
+    /**
+     * The first position a restarted session writes, as `LuguPlaybackService.persistPosition`
+     * writes it: with `force`, because a finished mark is otherwise kept.
+     */
+    private suspend fun restartFirstWrite(atSec: Double) {
+        repository.record(account, ITEM, null, positionSec = atSec, durationSec = 3_600.0, force = true)
+    }
+
+    private fun serverCopy(currentTime: Double, isFinished: Boolean = false) = MediaProgressDto(
         libraryItemId = ITEM,
         duration = 3_600.0,
         progress = currentTime / 3_600.0,
         currentTime = currentTime,
-        isFinished = false,
+        isFinished = isFinished,
         lastUpdate = nowMs + 5_000L,
         startedAt = nowMs - 1_000_000L,
     )

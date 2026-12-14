@@ -159,6 +159,17 @@ class LuguPlaybackService : MediaLibraryService() {
      */
     private var positionEpoch = 0
 
+    /**
+     * The ledger id of the restarted session whose finished mark is already cleared.
+     *
+     * A finished item that plays again starts at 0 with its finished mark still on (see
+     * [PlayStartPoints]). The first position it writes goes out with `force`, because
+     * `ProgressRepository.record` keeps a finished mark otherwise, and the next press would
+     * start at 0 again. Only the first: a later write must keep a mark that this same
+     * listening puts back at the end. Read and written under [progressWrites] only.
+     */
+    private var finishClearedFor: String? = null
+
     private val stopAttributor = StopAttributor()
     private val retryPolicy = PlaybackRetryPolicy()
     private val reconnectPolicy = ReconnectPolicy()
@@ -1938,6 +1949,11 @@ class LuguPlaybackService : MediaLibraryService() {
                 // The late check moved the player after this position was read.
                 if (epoch != positionEpoch) return@withLock
                 val account = authRepository.account() ?: return@launch
+                // Only once the new listening has moved off 0. The write when the item loads
+                // is at 0, and a continuation that is only cued must leave the mark alone.
+                val restartedFromSec = context.restartedFromSec
+                    ?.takeIf { finishClearedFor != context.ledgerId && absolute > 0.0 }
+                if (restartedFromSec != null) finishClearedFor = context.ledgerId
                 withContext(Dispatchers.IO) {
                     progressRepository.record(
                         account = account,
@@ -1947,7 +1963,18 @@ class LuguPlaybackService : MediaLibraryService() {
                         durationSec = context.durationSec,
                         isFinished = absolute >= context.durationSec - FINISHED_TAIL_SEC &&
                             context.durationSec > 0,
+                        force = restartedFromSec != null,
                     )
+                    if (restartedFromSec != null) {
+                        progressRepository.recordJump(
+                            account = account,
+                            itemId = context.libraryItemId,
+                            episodeId = context.episodeId,
+                            fromSec = restartedFromSec,
+                            toSec = 0.0,
+                            reason = SeekReasons.FROM_START,
+                        )
+                    }
                     sessionLedgerRepository.update(
                         id = context.ledgerId,
                         currentTimeSec = absolute,
@@ -1986,7 +2013,16 @@ class LuguPlaybackService : MediaLibraryService() {
                 val resolution = withContext(Dispatchers.IO) {
                     progressRepository.resolveAgainst(account, context.libraryItemId, context.episodeId, server)
                 }
-                if (resolution is ProgressResolution.AdoptServer) {
+                // A finished item that the listener chose to play again keeps its new start,
+                // also when another device finished it after this one last looked. The
+                // server's copy is still settled below, so that its stamp is known and the
+                // pushes of the new listening are not refused.
+                val keepsRestart = context.restartedFromSec != null &&
+                    resolution is ProgressResolution.AdoptServer && resolution.server.isFinished
+                if (resolution is ProgressResolution.AdoptServer && !keepsRestart) {
+                    // Another device listened to it again, unfinished. Its position wins,
+                    // its copy has no finished mark to clear, and no restart is recorded.
+                    if (context.restartedFromSec != null) finishClearedFor = context.ledgerId
                     val fromSec = currentAbsoluteSec()
                     val toSec = resolution.server.currentTimeSec
                     positionEpoch += 1
@@ -2011,6 +2047,21 @@ class LuguPlaybackService : MediaLibraryService() {
                 }
                 withContext(Dispatchers.IO) {
                     progressRepository.settle(account, context.libraryItemId, context.episodeId, server, resolution)
+                }
+                // The new listening already cleared the mark, and the settle put it back. Write
+                // the position again, as that first write did.
+                val heardSec = currentAbsoluteSec()
+                if (keepsRestart && finishClearedFor == context.ledgerId && heardSec != null) {
+                    withContext(Dispatchers.IO) {
+                        progressRepository.record(
+                            account = account,
+                            itemId = context.libraryItemId,
+                            episodeId = context.episodeId,
+                            positionSec = heardSec,
+                            durationSec = context.durationSec,
+                            force = true,
+                        )
+                    }
                 }
             }
         } finally {

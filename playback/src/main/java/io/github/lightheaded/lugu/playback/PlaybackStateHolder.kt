@@ -26,6 +26,12 @@ data class NowPlaying(
     val isTranscoded: Boolean,
     /** Set when the item started before the server was asked about its position. */
     val positionCheck: PositionCheck? = null,
+    /**
+     * Set when a finished item started again from 0: its stored position before the
+     * restart. The first position this session writes clears the finished mark and records
+     * the jump in the history. See [PlayStartPoints].
+     */
+    val restartedFromSec: Double? = null,
 )
 
 /** Why the player is holding something the listener did not pick. */

@@ -439,6 +439,7 @@ class PlaybackConnection @Inject constructor(
                     ledgerId = resolved.ledgerId,
                     isTranscoded = resolved.session.isTranscoded,
                     positionCheck = resolved.positionCheck,
+                    restartedFromSec = resolved.restartedFromSec,
                 ),
                 jump = resolved.jump,
                 mediaItems = resolved.mediaItems,

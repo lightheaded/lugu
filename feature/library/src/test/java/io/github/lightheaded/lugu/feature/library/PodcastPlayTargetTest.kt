@@ -44,6 +44,7 @@ class PodcastPlayTargetTest {
         val target = podcastPlayTarget(rows)
         assertThat(target?.episodeId).isEqualTo("new")
         assertThat(target?.label).isEqualTo("Play latest episode")
+        assertThat(target?.fromStart).isFalse()
     }
 
     @Test
@@ -55,6 +56,7 @@ class PodcastPlayTargetTest {
         val target = podcastPlayTarget(rows)
         assertThat(target?.episodeId).isEqualTo("new")
         assertThat(target?.label).isEqualTo("Play latest episode again")
+        assertThat(target?.fromStart).isTrue()
     }
 
     @Test

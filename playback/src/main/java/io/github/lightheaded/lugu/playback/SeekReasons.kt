@@ -72,6 +72,9 @@ internal class SeekReasons(private val nowMs: () -> Long = System::currentTimeMi
         /** A newer position from another device, found just after a downloaded item started. */
         const val OTHER_DEVICE = "other-device"
 
+        /** A finished item that the listener played again, from its end to the start. */
+        const val FROM_START = "from-start"
+
         /**
          * How long a note waits for its seek. A seek from the app reaches the service
          * through the media controller, which takes milliseconds, not seconds.

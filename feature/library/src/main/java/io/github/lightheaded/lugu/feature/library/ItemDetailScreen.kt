@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.RssFeed
@@ -608,12 +607,14 @@ internal fun EpisodeRowView(
             // nearer one, not to the row behind it, which opens the episode.
             val target = Modifier.minimumInteractiveComponentSize()
             IconButton(onClick = onPlay, modifier = target.size(40.dp)) {
+                // A finished episode plays from the start, so its button says so: Replay,
+                // not a Play that reads as "resume at the end".
                 Icon(
-                    Icons.Default.PlayArrow,
+                    playIcon(row.isFinished),
                     // Named after the episode rather than left as "Play". A screen reader
                     // going down this list would otherwise read the same word on every
                     // row, with nothing to say which one it is about.
-                    contentDescription = "Play ${row.episode.title}",
+                    contentDescription = rowPlayDescription(row.episode.title, row.isFinished),
                 )
             }
             DownloadButton(
@@ -1054,7 +1055,7 @@ internal fun BookActionRow(
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onPlay, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null)
+            Icon(playIcon(isFinished), contentDescription = null)
             Spacer(Modifier.size(8.dp))
             Text(playLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -1141,7 +1142,7 @@ internal fun PodcastPlayRow(
     modifier: Modifier = Modifier,
 ) {
     Button(onClick = { onPlay(target.episodeId) }, modifier = modifier.fillMaxWidth()) {
-        Icon(Icons.Default.PlayArrow, contentDescription = null)
+        Icon(playIcon(target.fromStart), contentDescription = null)
         Spacer(Modifier.size(8.dp))
         Text(target.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -1183,8 +1184,11 @@ internal fun GetNewEpisodesRow(
     }
 }
 
-/** The episode a podcast's hero button plays, and how the button names it. */
-data class PodcastPlayTarget(val episodeId: String, val label: String)
+/**
+ * The episode a podcast's hero button plays, and how the button names it. [fromStart] is
+ * true when the episode is finished, so the press plays it from the start.
+ */
+data class PodcastPlayTarget(val episodeId: String, val label: String, val fromStart: Boolean = false)
 
 /**
  * Which episode a podcast's hero button plays, and what it says about it.
@@ -1199,7 +1203,7 @@ data class PodcastPlayTarget(val episodeId: String, val label: String)
  *
  * A podcast with every episode marked finished has no unfinished episode to offer. Rather
  * than leave the button with nothing to do, it falls back to the newest episode and plays
- * it again — said plainly in the label, so a listener is not surprised to hear the start of
+ * it again from the start — said plainly in the label and with the Replay icon, so a listener is not surprised to hear the start of
  * something they have already finished.
  */
 internal fun podcastPlayTarget(episodes: List<EpisodeRow>): PodcastPlayTarget? {
@@ -1219,7 +1223,7 @@ internal fun podcastPlayTarget(episodes: List<EpisodeRow>): PodcastPlayTarget? {
     }
 
     val newest = episodes.maxByOrNull { it.episode.publishedAtMs } ?: return null
-    return PodcastPlayTarget(newest.episode.id, "Play latest episode again")
+    return PodcastPlayTarget(newest.episode.id, "Play latest episode again", fromStart = true)
 }
 
 /**
