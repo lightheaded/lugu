@@ -236,6 +236,18 @@ the design laws. The checkup of 19 November added these working rules:
 - **A change that only reads well is not checked.** No emulator runs on the development
   machine. Say what was not seen on a device, and let the maintainer look at it.
 
+## A name with a page is a link
+
+**A line that names something with a page is a link** (maintainer, 15 December 2026). If a
+name on a screen (an author, a narrator, a series, a podcast) has a page in the app, the
+name opens that page. Do not make a name plain text to prevent two links near each other.
+Give each link its own destination.
+
+On 15 December 2026 the credit of an episode on the player was plain text, because the
+podcast line under it opened the podcast page. The maintainer asked why the credit was not
+a link: "If we can link it, why wouldn't we?" Now the credit opens the author's page, and
+the podcast line opens the podcast page.
+
 ## Commit messages
 
 Follow the pattern in `git log`: `type(scope): what changed and why`.

@@ -908,10 +908,10 @@ private fun CoverArt(
  * The title, the credit under it, and the series under that.
  *
  * The title leads to the thing that plays: the book, or for a podcast the episode — see
- * [titleLink]. The cover leads to the same page. For a book the credit leads to the author
- * (see [authorLink]) and the line under it to the series page. For an episode the credit is
- * plain, and the line under it is the podcast's title, which opens the podcast page with its
- * list of episodes (see [podcastLine]): one link to the show, not two. Each line
+ * [titleLink]. The cover leads to the same page. The credit leads to the author's page, for a
+ * book and for an episode (see [authorLink]). For a book the line under it opens the series
+ * page. For an episode the line under it is the podcast's title, which opens the podcast page
+ * with its list of episodes (see [podcastLine]). Each line
  * that leads somewhere is drawn as a [PlayerTextLink], in the primary colour with a chevron,
  * because nobody presses plain text to find out whether it does anything. The title is the
  * same kind of link in a larger size. With no destination a line is plain and does not take

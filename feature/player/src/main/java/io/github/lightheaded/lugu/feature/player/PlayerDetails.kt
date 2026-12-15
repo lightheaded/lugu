@@ -94,7 +94,7 @@ internal fun playerDetails(
         return PlayerDetails(list, parseShowNotes(episode?.description), link)
     }
     val list = listOfNotNull(
-        item.authorName.clean()?.let { DetailFact("Written by", it, authorLink(null, it)) },
+        item.authorName.clean()?.let { DetailFact("Written by", it, authorLink(it)) },
         item.narratorName.clean()?.let { DetailFact("Read by", it, PlayerLink.Group(BrowseKind.NARRATORS.id, it)) },
         series?.let { DetailFact("Series", it.text, it.link) },
         facts.publishedYear.clean()?.let { DetailFact("Year", it) },

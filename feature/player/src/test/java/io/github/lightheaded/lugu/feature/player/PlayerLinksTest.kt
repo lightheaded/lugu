@@ -50,13 +50,14 @@ class PlayerLinksTest {
 
     @Test
     fun `the credit of a book opens the author page`() {
-        assertThat(authorLink(null, "Ada Example"))
+        assertThat(authorLink("Ada Example"))
             .isEqualTo(PlayerLink.Group(BrowseKind.AUTHORS.id, "Ada Example"))
     }
 
     @Test
-    fun `the credit of an episode is plain, because the podcast line opens the show`() {
-        assertThat(authorLink("ep_7", "Harbour Radio")).isNull()
+    fun `the credit of an episode opens the author page, which lists the author's podcasts`() {
+        assertThat(authorLink("Harbour Radio"))
+            .isEqualTo(PlayerLink.Group(BrowseKind.AUTHORS.id, "Harbour Radio"))
     }
 
     @Test
@@ -73,12 +74,12 @@ class PlayerLinksTest {
 
     @Test
     fun `no credit, no link`() {
-        assertThat(authorLink(null, null)).isNull()
-        assertThat(authorLink(null, "  ")).isNull()
+        assertThat(authorLink(null)).isNull()
+        assertThat(authorLink("  ")).isNull()
     }
 
     @Test
-    fun `an episode's title opens the episode, its podcast line opens the show, and its credit is plain`() {
+    fun `an episode's title opens the episode, its credit opens the author, and its podcast line opens the show`() {
         val opened = mutableListOf<PlayerLink>()
         val podcast = podcastLine("li_show", "Harbour Stories")!!
         compose.setContent {
@@ -91,7 +92,7 @@ class PlayerLinksTest {
                         enabled = true,
                         onOpen = { opened += titleLink("li_show", "ep_7") },
                         openLabel = itemPageLabel(titleLink("li_show", "ep_7")),
-                        onOpenAuthor = authorLink("ep_7", "Harbour Radio")?.let { link -> { opened += link } },
+                        onOpenAuthor = authorLink("Harbour Radio")?.let { link -> { opened += link } },
                         series = podcast,
                         onOpenSeries = { opened += podcast.link },
                     )
@@ -100,11 +101,12 @@ class PlayerLinksTest {
         }
 
         compose.onNodeWithText("Episode seven").performClick()
-        compose.onNodeWithText("Harbour Radio").assertHasNoClickAction()
+        compose.onNodeWithText("Harbour Radio").performClick()
         compose.onNodeWithText("Harbour Stories").performClick()
 
         assertThat(opened).containsExactly(
             PlayerLink.Episode("li_show", "ep_7"),
+            PlayerLink.Group(BrowseKind.AUTHORS.id, "Harbour Radio"),
             PlayerLink.Item("li_show"),
         ).inOrder()
     }

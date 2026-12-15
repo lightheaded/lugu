@@ -118,7 +118,7 @@ class PlayerHeaderScreenshotTest {
                 author = "Harbour Radio",
                 enabled = true,
                 onOpen = {},
-                onOpenAuthor = authorLink("ep_7", "Harbour Radio")?.let { { } },
+                onOpenAuthor = authorLink("Harbour Radio")?.let { { } },
                 series = podcastLine("li_show", "Harbour Stories"),
             )
         }

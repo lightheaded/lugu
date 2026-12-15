@@ -8,7 +8,8 @@ import io.github.lightheaded.lugu.core.sync.BrowseKind
  * The line under the credit on the player, and where a tap on it leads.
  *
  * For a book it is the series: "The Breakwater · Book 2 of 3". For an episode it is the
- * podcast: "Reisilood: Mehhiko", which opens the podcast page with its list of episodes.
+ * podcast: "Reisilood: Mehhiko", which opens the podcast page with its list of episodes. The
+ * credit above it opens the author's page (see [authorLink]), so each line has its own page.
  * [label] is what a screen reader says the tap does.
  */
 data class SeriesLine(val text: String, val link: PlayerLink, val label: String? = null)
