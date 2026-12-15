@@ -5,10 +5,25 @@ import io.github.lightheaded.lugu.core.model.SeriesPosition
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 
 /**
- * The series line under the author on the player: "The Breakwater · Book 2 of 3", and where a
- * tap on it leads.
+ * The line under the credit on the player, and where a tap on it leads.
+ *
+ * For a book it is the series: "The Breakwater · Book 2 of 3". For an episode it is the
+ * podcast: "Reisilood: Mehhiko", which opens the podcast page with its list of episodes.
+ * [label] is what a screen reader says the tap does.
  */
-data class SeriesLine(val text: String, val link: PlayerLink)
+data class SeriesLine(val text: String, val link: PlayerLink, val label: String? = null)
+
+/** What the podcast line says it does to a screen reader. */
+internal const val OPEN_PODCAST_LABEL = "Open podcast page"
+
+/**
+ * The line for an episode: the title of its podcast, which opens the podcast page. Null
+ * while the mirror does not know the title, as for a book in no series.
+ */
+internal fun podcastLine(itemId: String, podcastTitle: String?): SeriesLine? {
+    val title = podcastTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return SeriesLine(text = title, link = PlayerLink.Item(itemId), label = OPEN_PODCAST_LABEL)
+}
 
 /**
  * The line for a book, or null for a book in no series.

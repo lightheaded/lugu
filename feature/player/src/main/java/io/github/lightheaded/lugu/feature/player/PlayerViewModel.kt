@@ -157,14 +157,18 @@ class PlayerViewModel @Inject constructor(
     }.distinctUntilChanged()
 
     /**
-     * "The Breakwater · Book 2 of 3" for the book on screen, from Room, so it is there with no
-     * signal. Null for a book in no series and for every podcast episode: a show has no series.
+     * The line under the credit, from Room, so it is there with no signal. For a book it is
+     * the series, "The Breakwater · Book 2 of 3", and null for a book in no series. For an
+     * episode it is the podcast's title, which opens the podcast page, and null while the
+     * mirror does not hold the podcast. See [podcastLine].
      */
     val seriesLine: StateFlow<SeriesLine?> = combine(account, shownItem) { active, shown -> active to shown }
         .distinctUntilChanged()
         .flatMapLatest { (active, shown) ->
-            if (active == null || shown == null || shown.episodeId != null) {
+            if (active == null || shown == null) {
                 flowOf(null)
+            } else if (shown.episodeId != null) {
+                libraryRepository.observeItem(active, shown.itemId).map { item -> podcastLine(shown.itemId, item?.title) }
             } else {
                 combine(
                     libraryRepository.observeSeriesPositions(active, shown.itemId),

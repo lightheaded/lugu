@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 /**
  * Where each tap on the player leads (issue #2).
  *
- * The destinations are asserted on [titleLink] and [authorLink], and the taps on the real
+ * The destinations are asserted on [titleLink], [authorLink] and [podcastLine], and the taps on the real
  * [TitleAndAuthor], because [PlayerScreen] needs a bound media session that a JVM test
  * cannot make. The app module turns each [PlayerLink] into a route; `PlayerLinkRoutesTest`
  * there checks that half.
@@ -50,24 +50,37 @@ class PlayerLinksTest {
 
     @Test
     fun `the credit of a book opens the author page`() {
-        assertThat(authorLink("li_book", null, "Ada Example"))
+        assertThat(authorLink(null, "Ada Example"))
             .isEqualTo(PlayerLink.Group(BrowseKind.AUTHORS.id, "Ada Example"))
     }
 
     @Test
-    fun `the credit of an episode opens the show`() {
-        assertThat(authorLink("li_show", "ep_7", "Harbour Radio")).isEqualTo(PlayerLink.Item("li_show"))
+    fun `the credit of an episode is plain, because the podcast line opens the show`() {
+        assertThat(authorLink("ep_7", "Harbour Radio")).isNull()
+    }
+
+    @Test
+    fun `the podcast line of an episode opens the podcast page`() {
+        assertThat(podcastLine("li_show", "Harbour Stories"))
+            .isEqualTo(SeriesLine("Harbour Stories", PlayerLink.Item("li_show"), "Open podcast page"))
+    }
+
+    @Test
+    fun `no podcast title, no podcast line`() {
+        assertThat(podcastLine("li_show", null)).isNull()
+        assertThat(podcastLine("li_show", "  ")).isNull()
     }
 
     @Test
     fun `no credit, no link`() {
-        assertThat(authorLink("li_book", null, null)).isNull()
-        assertThat(authorLink("li_book", null, "  ")).isNull()
+        assertThat(authorLink(null, null)).isNull()
+        assertThat(authorLink(null, "  ")).isNull()
     }
 
     @Test
-    fun `a tap on the title and a tap on the credit go to different places`() {
+    fun `an episode's title opens the episode, its podcast line opens the show, and its credit is plain`() {
         val opened = mutableListOf<PlayerLink>()
+        val podcast = podcastLine("li_show", "Harbour Stories")!!
         compose.setContent {
             // In a Column, as on the player: the composable emits its lines and no layout.
             MaterialTheme {
@@ -78,19 +91,47 @@ class PlayerLinksTest {
                         enabled = true,
                         onOpen = { opened += titleLink("li_show", "ep_7") },
                         openLabel = itemPageLabel(titleLink("li_show", "ep_7")),
-                        onOpenAuthor = { opened += authorLink("li_show", "ep_7", "Harbour Radio")!! },
+                        onOpenAuthor = authorLink("ep_7", "Harbour Radio")?.let { link -> { opened += link } },
+                        series = podcast,
+                        onOpenSeries = { opened += podcast.link },
                     )
                 }
             }
         }
 
         compose.onNodeWithText("Episode seven").performClick()
-        compose.onNodeWithText("Harbour Radio").performClick()
+        compose.onNodeWithText("Harbour Radio").assertHasNoClickAction()
+        compose.onNodeWithText("Harbour Stories").performClick()
 
         assertThat(opened).containsExactly(
             PlayerLink.Episode("li_show", "ep_7"),
             PlayerLink.Item("li_show"),
         ).inOrder()
+    }
+
+    @Test
+    fun `the podcast line says that it opens the podcast page`() {
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    TitleAndAuthor(
+                        title = "Episode seven",
+                        author = "Harbour Radio",
+                        enabled = true,
+                        series = podcastLine("li_show", "Harbour Stories"),
+                    )
+                }
+            }
+        }
+
+        compose.onNode(hasText("Harbour Stories"), useUnmergedTree = true)
+            .onParent()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(
+                SemanticsMatcher("on-click label is Open podcast page") {
+                    it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open podcast page"
+                },
+            )
     }
 
     @Test

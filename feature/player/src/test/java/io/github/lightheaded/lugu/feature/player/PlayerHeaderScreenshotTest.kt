@@ -27,10 +27,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The title area of the player: the title, the author and the series line.
+ * The title area of the player: the title, the author and the series line, and for an
+ * episode the title, the plain credit and the podcast line.
  *
  * The real [TitleAndAuthor], so the picture shows what a link looks like next to plain text:
- * the author and the series in the primary colour with a chevron, the title plain.
+ * the author, the series and the podcast in the primary colour with a chevron.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -48,6 +49,16 @@ class PlayerHeaderScreenshotTest {
     @Test
     fun `the series line reads correctly in the dark`() {
         capture("player_series_dark", dark = true) { Header() }
+    }
+
+    @Test
+    fun `an episode shows its podcast as a link under a plain credit`() {
+        capture("player_podcast_light", dark = false) { EpisodeHeader() }
+    }
+
+    @Test
+    fun `the podcast line reads correctly in the dark`() {
+        capture("player_podcast_dark", dark = true) { EpisodeHeader() }
     }
 
     @Test
@@ -92,6 +103,23 @@ class PlayerHeaderScreenshotTest {
                 ),
                 onOpenLink = {},
                 modifier = Modifier.fillMaxWidth().height(300.dp),
+            )
+        }
+    }
+
+    @Composable
+    private fun EpisodeHeader() {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+        ) {
+            TitleAndAuthor(
+                title = "Episode seven: The night ferry",
+                author = "Harbour Radio",
+                enabled = true,
+                onOpen = {},
+                onOpenAuthor = authorLink("ep_7", "Harbour Radio")?.let { { } },
+                series = podcastLine("li_show", "Harbour Stories"),
             )
         }
     }

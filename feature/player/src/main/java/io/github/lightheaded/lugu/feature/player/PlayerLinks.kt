@@ -31,21 +31,22 @@ internal fun titleLink(itemId: String, episodeId: String?): PlayerLink =
     if (episodeId != null) PlayerLink.Episode(itemId, episodeId) else PlayerLink.Item(itemId)
 
 /**
- * The line under the title leads to the credit it shows.
+ * The line under the title leads to the credit it shows, for a book only.
  *
  * For a book the line is the author, so it opens the author's page — the same page the
  * author link on the item page opens, found by the same string. For an episode the line
- * names the show's creator, and the useful page is the show itself: an author page for a
- * podcast holds one item, the show, so it is one tap more for nothing.
+ * names the show's creator, and it is plain text: the podcast line under it opens the
+ * show, by its name (see [podcastLine]). Two links to the same page, one above the other,
+ * only make the listener guess which one to press.
  *
  * No line, no link.
  */
-internal fun authorLink(itemId: String, episodeId: String?, author: String?): PlayerLink? = when {
+internal fun authorLink(episodeId: String?, author: String?): PlayerLink? = when {
     author.isNullOrBlank() -> null
-    episodeId != null -> PlayerLink.Item(itemId)
+    episodeId != null -> null
     else -> PlayerLink.Group(BrowseKind.AUTHORS.id, author)
 }
 
 internal val NowPlaying.titleLink: PlayerLink get() = titleLink(libraryItemId, episodeId)
 
-internal val NowPlaying.authorLink: PlayerLink? get() = authorLink(libraryItemId, episodeId, author)
+internal val NowPlaying.authorLink: PlayerLink? get() = authorLink(episodeId, author)
