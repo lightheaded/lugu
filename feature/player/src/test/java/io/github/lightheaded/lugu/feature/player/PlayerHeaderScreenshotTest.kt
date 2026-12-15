@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The title area of the player: the title, the author and the series line, and for an
- * episode the title, the plain credit and the podcast line.
+ * episode the title, the credit and the podcast line.
  *
  * The real [TitleAndAuthor], so the picture shows what a link looks like next to plain text:
  * the author, the series and the podcast in the primary colour with a chevron.
@@ -52,7 +52,7 @@ class PlayerHeaderScreenshotTest {
     }
 
     @Test
-    fun `an episode shows its podcast as a link under a plain credit`() {
+    fun `an episode shows its credit and its podcast as two links`() {
         capture("player_podcast_light", dark = false) { EpisodeHeader() }
     }
 
