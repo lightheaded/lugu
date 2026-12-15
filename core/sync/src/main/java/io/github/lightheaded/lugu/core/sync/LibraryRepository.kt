@@ -811,9 +811,15 @@ class LibraryRepository @Inject constructor(
             },
         )
 
+        // A podcast's episode list replaces the stored one, so an episode moved to another
+        // podcast or deleted on the server leaves this page. An empty list on a podcast
+        // means it has no episodes left. A book sends no list, and keeps none.
         val episodes = dto.media?.episodes.orEmpty()
-        if (episodes.isNotEmpty()) {
-            episodeDao.upsertAll(
+        if (dto.media != null && (dto.mediaType == "podcast" || episodes.isNotEmpty())) {
+            episodeDao.replaceForItem(
+                account.serverId,
+                account.userId,
+                itemId,
                 episodes.map { episode ->
                     val domain = episode.toDomain(itemId)
                     EpisodeEntity(

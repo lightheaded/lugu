@@ -1467,6 +1467,20 @@ interface EpisodeDao {
 
     @Query("DELETE FROM episode WHERE serverId = :serverId AND userId = :userId AND libraryItemId = :itemId")
     suspend fun deleteForItem(serverId: String, userId: String, itemId: String)
+
+    /**
+     * Makes one podcast's episodes the set the server just sent, and nothing more.
+     *
+     * An upsert alone never forgets: an episode moved to another podcast, or deleted on
+     * the server, stayed on the old podcast's page for good. One transaction, so a reader
+     * never sees the podcast with no episodes between the delete and the write. Downloads
+     * and listening progress live in their own tables and are not touched here.
+     */
+    @Transaction
+    suspend fun replaceForItem(serverId: String, userId: String, itemId: String, episodes: List<EpisodeEntity>) {
+        deleteForItem(serverId, userId, itemId)
+        if (episodes.isNotEmpty()) upsertAll(episodes)
+    }
 }
 
 @Dao
