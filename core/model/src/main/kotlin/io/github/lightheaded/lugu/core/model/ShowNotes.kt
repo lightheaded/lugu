@@ -85,11 +85,19 @@ data class ShowNotes(val text: String, val spans: List<NoteSpan> = emptyList()) 
  * description is at best broken and at worst an attempt at something, and a relative
  * address has no base to be resolved against here. Those keep their words and lose their
  * link, which is the failure that costs a reader least.
+ *
+ * ### Addresses written as text
+ *
+ * A bare `http://` or `https://` address in the words is a link too, with or without markup
+ * around it. So is a bare `obsidian://` address, which opens a note in the app that owns it.
+ * That scheme is accepted only as visible text, never from an `href`: such an address can
+ * also change notes, so the reader must see what a tap opens.
  */
 fun parseShowNotes(source: String?): ShowNotes {
     val raw = source?.takeIf { it.isNotBlank() } ?: return ShowNotes.EMPTY
     if (!MARKUP.containsMatchIn(raw)) {
-        return decodeEntities(raw).trim().takeIf { it.isNotEmpty() }?.let { ShowNotes(it) }
+        return decodeEntities(raw).trim().takeIf { it.isNotEmpty() }
+            ?.let { ShowNotes(it, bareLinks(it, emptyList())) }
             ?: ShowNotes.EMPTY
     }
     return ShowNotesParser(raw).parse()
@@ -97,6 +105,54 @@ fun parseShowNotes(source: String?): ShowNotes {
 
 /** A `<` that starts a tag: a letter, or a slash for a closing one. Anything else is prose. */
 private val MARKUP = Regex("</?[A-Za-z]")
+
+/**
+ * An address written out in the words. A list of what is allowed, so every other scheme stays
+ * text. The look-behind keeps a scheme that is the tail of a longer word from matching.
+ */
+private val BARE_LINK = Regex(
+    """(?<![A-Za-z0-9+.\-])(https?|obsidian)://[^\s\u00A0<>"“”«»]+""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Punctuation that ends the sentence around an address rather than the address itself. */
+private const val TRAILING_PUNCTUATION = ".,;:!?'’…*"
+
+/**
+ * The bare addresses in [text], the finished words, as link spans.
+ *
+ * Read after the markup is gone, so the offsets are final. An address inside one of the
+ * [existing] links is skipped: those words already lead somewhere.
+ */
+private fun bareLinks(text: String, existing: List<NoteSpan>): List<NoteSpan> {
+    val taken = existing.filter { it.style == NoteStyle.LINK }
+    return BARE_LINK.findAll(text).mapNotNull { match ->
+        val url = trimAddress(match.value)
+        val scheme = url.substringBefore("://", "")
+        if (scheme.isEmpty() || url.length == scheme.length + "://".length) return@mapNotNull null
+        val start = match.range.first
+        val end = start + url.length
+        if (taken.any { start < it.end && it.start < end }) return@mapNotNull null
+        // Android matches a scheme by case, and "HTTPS://" at the start of a line is common.
+        NoteSpan(start, end, NoteStyle.LINK, scheme.lowercase() + url.drop(scheme.length))
+    }.toList()
+}
+
+/** Drops closing punctuation. A bracket goes only when the address did not open it. */
+private fun trimAddress(match: String): String {
+    var url = match
+    while (url.isNotEmpty()) {
+        val last = url.last()
+        val drop = when (last) {
+            ')' -> url.count { it == ')' } > url.count { it == '(' }
+            ']' -> url.count { it == ']' } > url.count { it == '[' }
+            else -> last in TRAILING_PUNCTUATION
+        }
+        if (!drop) break
+        url = url.dropLast(1)
+    }
+    return url
+}
 
 /** Runs of ordinary space between words, which HTML draws as one space however long. */
 private val SPACE_RUN = Regex("[ \\t\\r\\n\\u000C]+")
@@ -159,8 +215,7 @@ private class ShowNotesParser(private val source: String) {
         val kept = spans
             .filter { it.start < it.end && it.end <= text.length }
             .filterNot { it.style == NoteStyle.LINK && it.href == null }
-            .sortedBy { it.start }
-        return ShowNotes(text, kept)
+        return ShowNotes(text, (kept + bareLinks(text, kept)).sortedBy { it.start })
     }
 
     /** Reads the tag that starts at [at], acts on it, and returns where the text resumes. */

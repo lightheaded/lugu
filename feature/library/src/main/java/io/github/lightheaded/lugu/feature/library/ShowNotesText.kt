@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -32,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lightheaded.lugu.core.model.NoteStyle
 import io.github.lightheaded.lugu.core.model.ShowNotes
 import io.github.lightheaded.lugu.core.model.parseShowNotes
+import io.github.lightheaded.lugu.core.ui.rememberLinkOpener
 
 /**
  * A show's or an episode's description, drawn as words rather than as markup.
@@ -45,9 +45,7 @@ import io.github.lightheaded.lugu.core.model.parseShowNotes
  * paragraph of body text — a reader has nothing to compare it against — and the underline
  * is what says a word can be pressed.
  *
- * Opening one is wrapped, like the item page's link out to the web client: a phone with no
- * browser installed throws rather than declining, and a link in show notes is not worth
- * crashing a page over.
+ * Opening one goes through [rememberLinkOpener], which says so when no app takes the link.
  *
  * [collapsedMaxLines] folds a long text to that many lines with a "More" / "Less" toggle.
  * The default shows everything, which is what the episode page wants.
@@ -71,7 +69,7 @@ internal fun ShowNotesText(
     collapsedMaxLines: Int = Int.MAX_VALUE,
 ) {
     if (notes.isEmpty) return
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     val linkStyles = TextLinkStyles(
         style = SpanStyle(
             color = MaterialTheme.colorScheme.primary,
@@ -79,7 +77,7 @@ internal fun ShowNotesText(
         ),
     )
 
-    val annotated = remember(notes, linkStyles, uriHandler) {
+    val annotated = remember(notes, linkStyles, openLink) {
         buildAnnotatedString {
             append(notes.text)
             notes.spans.forEach { span ->
@@ -93,11 +91,7 @@ internal fun ShowNotesText(
                     NoteStyle.LINK -> {
                         val href = span.href ?: return@forEach
                         addLink(
-                            LinkAnnotation.Url(href, linkStyles) { link ->
-                                (link as? LinkAnnotation.Url)?.let {
-                                    runCatching { uriHandler.openUri(it.url) }
-                                }
-                            },
+                            LinkAnnotation.Url(href, linkStyles) { openLink(href) },
                             span.start,
                             span.end,
                         )

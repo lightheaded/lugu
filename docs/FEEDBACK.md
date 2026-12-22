@@ -539,7 +539,10 @@ Three things had to be decided before it could be built. All three are answered.
   The ugly cases each have a stated answer and a test — an unclosed tag closes at the end,
   a `<` in arithmetic stays as prose, an unknown entity is left exactly as written, and a
   description with no markup at all keeps its own line breaks instead of being collapsed.
-  Only `http`, `https` and `mailto` links are offered.
+  Only `http`, `https` and `mailto` links are offered. A bare `http`, `https` or
+  `obsidian` address in the words is a link too. `obsidian` is accepted only as visible
+  text, never from an `href`, because such an address can also change notes. When no app
+  takes a link, a short message says so.
 - **Where the page goes in the back stack**: on top of Home, never as a start destination —
   which is what the item page does, and it is done the same way. The notification starts
   `MainActivity` with the ordinary launcher intent, so the graph comes up with Home at its

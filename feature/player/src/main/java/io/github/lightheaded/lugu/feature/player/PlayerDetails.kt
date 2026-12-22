@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -37,6 +36,7 @@ import io.github.lightheaded.lugu.core.model.PodcastEpisode
 import io.github.lightheaded.lugu.core.model.ShowNotes
 import io.github.lightheaded.lugu.core.model.formatLength
 import io.github.lightheaded.lugu.core.model.parseShowNotes
+import io.github.lightheaded.lugu.core.ui.rememberLinkOpener
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import java.time.Instant
 import java.time.ZoneId
@@ -226,16 +226,16 @@ private val FACT_ROW_HEIGHT = 28.dp
 
 /**
  * The description, with its bold, italic and links. A link is underlined as well as coloured:
- * in a paragraph, colour alone does not say that a word can be pressed. Opening one is wrapped,
- * because a phone with no browser throws.
+ * in a paragraph, colour alone does not say that a word can be pressed. Opening one
+ * goes through [rememberLinkOpener], which says so when no app takes the link.
  */
 @Composable
 private fun DescriptionText(notes: ShowNotes) {
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     val linkStyles = TextLinkStyles(
         style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline),
     )
-    val text = remember(notes, linkStyles, uriHandler) {
+    val text = remember(notes, linkStyles, openLink) {
         buildAnnotatedString {
             append(notes.text)
             notes.spans.forEach { span ->
@@ -244,7 +244,7 @@ private fun DescriptionText(notes: ShowNotes) {
                     NoteStyle.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), span.start, span.end)
                     NoteStyle.LINK -> span.href?.let { href ->
                         addLink(
-                            LinkAnnotation.Url(href, linkStyles) { runCatching { uriHandler.openUri(href) } },
+                            LinkAnnotation.Url(href, linkStyles) { openLink(href) },
                             span.start,
                             span.end,
                         )

@@ -78,6 +78,74 @@ class ShowNotesTest {
     }
 
     // ---------------------------------------------------------------------------------
+    // Addresses written as text.
+    // ---------------------------------------------------------------------------------
+
+    /** Each link as its words and its address. */
+    private fun links(source: String): List<Pair<String, String?>> = parseShowNotes(source).let { notes ->
+        notes.spans.filter { it.style == NoteStyle.LINK }
+            .map { notes.text.substring(it.start, it.end) to it.href }
+    }
+
+    @Test
+    fun `a bare web address is a link, with markup around it or without`() {
+        val url = "https://example.org/notes?a=1&b=2"
+        assertThat(links("Notes: $url today")).containsExactly(url to url)
+        assertThat(links("<p>One</p><p>Notes: https://example.org/notes?a=1&amp;b=2</p>"))
+            .containsExactly(url to url)
+        assertThat(links("HTTP://example.org/a")).containsExactly("HTTP://example.org/a" to "http://example.org/a")
+    }
+
+    @Test
+    fun `a bare obsidian address is a link`() {
+        val url = "obsidian://open?vault=Example&file=Notes%2FLighthouse"
+        assertThat(links("Script: $url")).containsExactly(url to url)
+        assertThat(links("<p>Script: ${url.replace("&", "&amp;")}</p>")).containsExactly(url to url)
+    }
+
+    @Test
+    fun `an obsidian address hidden behind other words is not a link`() {
+        assertThat(links("""<a href="obsidian://new?vault=Example">the notes</a>""")).isEmpty()
+    }
+
+    @Test
+    fun `an unsafe address written as text stays text`() {
+        listOf(
+            "javascript:alert(1)",
+            "javascript://example.org/%0Aalert(1)",
+            "intent://example.org/#Intent;scheme=https;end",
+            "file:///sdcard/notes.txt",
+            "content://example.provider/1",
+            "xhttps://example.org",
+        ).forEach { address ->
+            assertThat(parseShowNotes("See $address now").spans).isEmpty()
+            assertThat(parseShowNotes("<p>See $address now</p>").spans).isEmpty()
+        }
+    }
+
+    @Test
+    fun `text with no address has no link`() {
+        assertThat(links("The lamp was lit: nobody knows by whom.")).isEmpty()
+        assertThat(links("<p>An address starts with https:// and a name.</p>")).isEmpty()
+    }
+
+    @Test
+    fun `the punctuation around an address is not part of it`() {
+        assertThat(links("Read https://example.org/a. Then (https://example.org/b), or https://example.org/c_(d)!"))
+            .containsExactly(
+                "https://example.org/a" to "https://example.org/a",
+                "https://example.org/b" to "https://example.org/b",
+                "https://example.org/c_(d)" to "https://example.org/c_(d)",
+            ).inOrder()
+    }
+
+    @Test
+    fun `an address inside a link is one link, to where the link says`() {
+        assertThat(links("""<a href="https://example.org/full">https://example.org</a>"""))
+            .containsExactly("https://example.org" to "https://example.org/full")
+    }
+
+    // ---------------------------------------------------------------------------------
     // The ugly real-world cases.
     // ---------------------------------------------------------------------------------
 
