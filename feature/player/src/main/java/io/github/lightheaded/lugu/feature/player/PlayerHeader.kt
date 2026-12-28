@@ -22,6 +22,13 @@ data class StartingDetails(
 )
 
 /**
+ * What Room says about the narrator of [libraryItemId]. A null [name] is an answer too: the item
+ * has no narrator. It names its item, so that the answer for an earlier book is never drawn
+ * beside the author of the next one.
+ */
+data class ItemNarrator(val libraryItemId: String, val name: String?)
+
+/**
  * What the title area of the player and the mini player shows.
  *
  * One value for both, so the two can never disagree about which item is on screen. The
@@ -39,6 +46,14 @@ data class PlayerHeader(
     val isStarting: Boolean,
     /** The length the seek bar shows while starting. Ignored for a loaded item. */
     val startingDurationSec: Double = 0.0,
+    /** "Read by Jefferson Vale", beside the author of a book. Null when there is no narrator. */
+    val narratorCredit: String? = null,
+    val narratorLink: PlayerLink? = null,
+    /**
+     * True for a book until Room has said who reads it. The credit line stays empty for that
+     * moment, so the author is not drawn in the middle and then moved aside by the narrator.
+     */
+    val creditPending: Boolean = false,
 )
 
 /**
@@ -61,11 +76,14 @@ internal fun startsSomethingElse(now: NowPlaying?, starting: StartingItem?): Boo
  *
  * [details] count only when they are for the item that [starting] names. Until Room answers,
  * the title is blank rather than the old item's.
+ *
+ * [narrator] counts only for a loaded book, and only when it is the answer for that book.
  */
 internal fun playerHeader(
     now: NowPlaying?,
     starting: StartingItem?,
     details: StartingDetails?,
+    narrator: ItemNarrator? = null,
 ): PlayerHeader {
     if (starting != null && startsSomethingElse(now, starting)) {
         val known = details?.takeIf {
@@ -91,6 +109,9 @@ internal fun playerHeader(
             isStarting = false,
         )
     }
+    val isBook = now.episodeId == null
+    val answer = narrator?.takeIf { isBook && it.libraryItemId == now.libraryItemId }
+    val narratorName = answer?.name?.trim()?.takeIf { it.isNotEmpty() }
     return PlayerHeader(
         title = now.title,
         credit = now.author,
@@ -98,5 +119,8 @@ internal fun playerHeader(
         titleLink = now.titleLink,
         authorLink = now.authorLink,
         isStarting = false,
+        narratorCredit = narratorName?.let { "Read by $it" },
+        narratorLink = narratorLink(answer?.name),
+        creditPending = isBook && answer == null,
     )
 }

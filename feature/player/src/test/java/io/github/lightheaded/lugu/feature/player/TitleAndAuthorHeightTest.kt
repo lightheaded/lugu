@@ -23,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The line under the title keeps its height, so a start moves nothing.
@@ -63,6 +64,80 @@ class TitleAndAuthorHeightTest {
 
         assertThat(withoutAuthor).isEqualTo(withAuthor)
         assertThat(starting).isEqualTo(withAuthor)
+    }
+
+    @Test
+    fun `a narrator, and the wait for one, leave the header the same height`() {
+        var narrator: String? by mutableStateOf(null)
+        var pending by mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.width(320.dp).testTag(HEADER)) {
+                    TitleAndAuthor(
+                        title = "A book",
+                        author = "Ada Example",
+                        enabled = true,
+                        onOpenAuthor = {},
+                        narrator = narrator,
+                        onOpenNarrator = {},
+                        creditPending = pending,
+                    )
+                }
+            }
+        }
+
+        val waiting = height()
+        compose.onAllNodesWithText("Ada Example").assertCountEquals(0)
+        pending = false
+        val alone = height()
+        narrator = "Read by Jefferson Vale"
+        val both = height()
+        narrator = LONG_NARRATOR
+        val long = height()
+
+        assertThat(alone).isEqualTo(waiting)
+        assertThat(both).isEqualTo(waiting)
+        assertThat(long).isEqualTo(waiting)
+    }
+
+    // Real text widths: without them Robolectric measures a character as one pixel, and all fits.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun `a long narrator leaves a short author whole, and two long names share the line`() {
+        var author by mutableStateOf("Ada")
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.width(320.dp).testTag(HEADER)) {
+                    TitleAndAuthor(
+                        title = "A book",
+                        author = author,
+                        enabled = true,
+                        onOpenAuthor = {},
+                        narrator = LONG_NARRATOR,
+                        onOpenNarrator = {},
+                    )
+                }
+            }
+        }
+
+        val narrator = compose.onNodeWithText(LONG_NARRATOR).getUnclippedBoundsInRoot()
+        assertThat(narrator.left.value).isLessThan(160f)
+        assertThat(narrator.right.value).isAtMost(320.5f)
+
+        author = "Bartholomew Longwinded Example, Cordelia Longwinded Example and Others"
+        val first = compose.onNodeWithText(author).getUnclippedBoundsInRoot()
+        val second = compose.onNodeWithText(LONG_NARRATOR).getUnclippedBoundsInRoot()
+        assertThat(first.right.value).isWithin(1f).of(160f)
+        assertThat(second.left.value).isAtLeast(first.right.value)
+        assertThat(second.right.value).isAtMost(320.5f)
+    }
+
+    @Test
+    fun `the line is divided so that neither name can push the other out`() {
+        assertThat(shareWidth(total = 300, first = 100, second = 150)).isEqualTo(100 to 150)
+        assertThat(shareWidth(total = 300, first = 100, second = 900)).isEqualTo(100 to 200)
+        assertThat(shareWidth(total = 300, first = 900, second = 100)).isEqualTo(200 to 100)
+        assertThat(shareWidth(total = 301, first = 900, second = 900)).isEqualTo(150 to 151)
     }
 
     @Test
@@ -114,5 +189,6 @@ class TitleAndAuthorHeightTest {
 
     private companion object {
         const val HEADER = "header"
+        const val LONG_NARRATOR = "Read by Jefferson Vale, Marguerite Vale and the Harbour Street Players"
     }
 }

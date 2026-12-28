@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -132,7 +133,8 @@ fun PlayerScreen(
     val starting by viewModel.starting.collectAsStateWithLifecycle()
     val startingDetails by viewModel.startingDetails.collectAsStateWithLifecycle()
     // The item that was asked for, not the one the player still holds while it loads.
-    val header = playerHeader(nowPlaying, starting, startingDetails)
+    val narrator by viewModel.narrator.collectAsStateWithLifecycle()
+    val header = playerHeader(nowPlaying, starting, startingDetails, narrator)
     val series by viewModel.seriesLine.collectAsStateWithLifecycle()
     val details by viewModel.details.collectAsStateWithLifecycle()
     val savedPage by viewModel.playerPage.collectAsStateWithLifecycle()
@@ -507,6 +509,9 @@ private fun PortraitPlayerContent(
             onOpen = header.titleLink?.let { link -> { onOpenLink(link) } },
             openLabel = header.titleLink?.let(::itemPageLabel),
             onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
+            narrator = header.narratorCredit,
+            onOpenNarrator = header.narratorLink?.let { link -> { onOpenLink(link) } },
+            creditPending = header.creditPending,
             series = series,
             onOpenSeries = { series?.link?.let(onOpenLink) },
         )
@@ -661,6 +666,9 @@ private fun LandscapePlayerContent(
                 onOpen = header.titleLink?.let { link -> { onOpenLink(link) } },
                 openLabel = header.titleLink?.let(::itemPageLabel),
                 onOpenAuthor = header.authorLink?.let { link -> { onOpenLink(link) } },
+                narrator = header.narratorCredit,
+                onOpenNarrator = header.narratorLink?.let { link -> { onOpenLink(link) } },
+                creditPending = header.creditPending,
                 series = series,
                 onOpenSeries = { series?.link?.let(onOpenLink) },
             )
@@ -917,6 +925,10 @@ private fun CoverArt(
  * same kind of link in a larger size. With no destination a line is plain and does not take
  * a tap: the title in the text colour, the others in grey.
  *
+ * For a book the [narrator] stands beside the author, on the same line, as a link of its own
+ * (see [CreditPair]). A line of its own would push the controls down. While [creditPending] is
+ * true the line is empty, so the author does not move aside when the narrator arrives.
+ *
  * The credit line keeps its height when there is no credit, as `reservedSpace` does for a
  * message: the line under the title must not appear from nothing when "Starting…" fills it.
  * The line under the credit is left out for a book in no series, and for an episode while
@@ -930,6 +942,9 @@ internal fun TitleAndAuthor(
     onOpen: (() -> Unit)? = null,
     openLabel: String? = null,
     onOpenAuthor: (() -> Unit)? = null,
+    narrator: String? = null,
+    onOpenNarrator: (() -> Unit)? = null,
+    creditPending: Boolean = false,
     series: SeriesLine? = null,
     onOpenSeries: () -> Unit = {},
 ) {
@@ -947,15 +962,95 @@ internal fun TitleAndAuthor(
     // line, so "Starting…" can appear in it while the next item starts and push nothing
     // down. An empty line is not drawn, not read out and takes no tap. It holds real text,
     // because an empty string measures shorter than one line.
-    val shown = !author.isNullOrBlank()
-    val linked = shown && enabled && onOpenAuthor != null
-    PlayerTextLink(
-        text = if (shown) author.orEmpty() else STARTING_LABEL,
-        onClick = if (linked) onOpenAuthor else null,
-        modifier = if (shown) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
-    )
+    val authorText = author?.takeIf { it.isNotBlank() && !creditPending }
+    val narratorText = narrator?.takeIf { it.isNotBlank() && !creditPending }
+    val openAuthor = if (enabled) onOpenAuthor else null
+    val openNarrator = if (enabled) onOpenNarrator else null
+    when {
+        authorText != null && narratorText != null -> CreditPair(
+            author = authorText,
+            onOpenAuthor = openAuthor,
+            narrator = narratorText,
+            onOpenNarrator = openNarrator,
+        )
+
+        authorText != null ->
+            PlayerTextLink(text = authorText, onClick = openAuthor, onClickLabel = OPEN_AUTHOR_LABEL)
+
+        narratorText != null ->
+            PlayerTextLink(text = narratorText, onClick = openNarrator, onClickLabel = OPEN_NARRATOR_LABEL)
+
+        else -> PlayerTextLink(
+            text = STARTING_LABEL,
+            onClick = null,
+            modifier = Modifier.alpha(0f).clearAndSetSemantics {},
+        )
+    }
     series?.let { line ->
         PlayerTextLink(text = line.text, onClick = onOpenSeries, onClickLabel = line.label)
+    }
+}
+
+/**
+ * The author and the narrator on one line: two links, each with its own tap and its own label.
+ *
+ * Each takes the width of its text while both fit. When they do not, [shareWidth] divides the
+ * line, and a name that is too long for its part ends in an ellipsis.
+ */
+@Composable
+private fun CreditPair(
+    author: String,
+    onOpenAuthor: (() -> Unit)?,
+    narrator: String,
+    onOpenNarrator: (() -> Unit)?,
+) {
+    Layout(
+        content = {
+            PlayerTextLink(
+                text = author,
+                onClick = onOpenAuthor,
+                onClickLabel = OPEN_AUTHOR_LABEL,
+                chevronSize = 16.dp,
+                horizontalPadding = 4.dp,
+            )
+            PlayerTextLink(
+                text = narrator,
+                onClick = onOpenNarrator,
+                onClickLabel = OPEN_NARRATOR_LABEL,
+                chevronSize = 16.dp,
+                horizontalPadding = 4.dp,
+            )
+        },
+    ) { (first, second), constraints ->
+        val (firstWidth, secondWidth) = shareWidth(
+            total = constraints.maxWidth,
+            first = first.maxIntrinsicWidth(constraints.maxHeight),
+            second = second.maxIntrinsicWidth(constraints.maxHeight),
+        )
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val left = first.measure(loose.copy(maxWidth = firstWidth))
+        val right = second.measure(loose.copy(maxWidth = secondWidth))
+        val height = maxOf(left.height, right.height)
+        layout(left.width + right.width, height) {
+            left.placeRelative(0, (height - left.height) / 2)
+            right.placeRelative(left.width, (height - right.height) / 2)
+        }
+    }
+}
+
+/**
+ * Divides [total] between two texts that want [first] and [second].
+ *
+ * Both get what they want when it fits. If not, a short one keeps its full width and the long
+ * one takes the rest. Two long ones get half each, so neither can push the other out.
+ */
+internal fun shareWidth(total: Int, first: Int, second: Int): Pair<Int, Int> {
+    val half = total / 2
+    return when {
+        first <= total - second -> first to second
+        first <= half -> first to total - first
+        second <= half -> total - second to second
+        else -> half to total - half
     }
 }
 
@@ -988,6 +1083,7 @@ internal fun PlayerTextLink(
     onClickLabel: String? = null,
     chevronSize: Dp = 18.dp,
     minHeight: Dp = LINK_LINE_HEIGHT,
+    horizontalPadding: Dp = 8.dp,
 ) {
     val color = if (onClick != null) MaterialTheme.colorScheme.primary else plainColor
     Row(
@@ -1002,7 +1098,7 @@ internal fun PlayerTextLink(
                     Modifier
                 },
             )
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = horizontalPadding),
     ) {
         Text(
             text,

@@ -218,4 +218,61 @@ class PlayerLinksTest {
 
         assertThat(opened).containsExactly(PlayerLink.Group(BrowseKind.SERIES.id, "The Breakwater"))
     }
+
+    @Test
+    fun `the narrator link asks for the name exactly as the mirror holds it`() {
+        assertThat(narratorLink("Jefferson Vale "))
+            .isEqualTo(PlayerLink.Group(BrowseKind.NARRATORS.id, "Jefferson Vale "))
+        assertThat(narratorLink(null)).isNull()
+        assertThat(narratorLink("  ")).isNull()
+    }
+
+    @Test
+    fun `the author and the narrator are two links, each with its own page and label`() {
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    TitleAndAuthor(
+                        title = "Lighthouse Falls",
+                        author = "Ada Example",
+                        enabled = true,
+                        onOpenAuthor = { opened += "author" },
+                        narrator = "Read by Jefferson Vale",
+                        onOpenNarrator = { opened += "narrator" },
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Ada Example").assert(opensWith("Open author page")).performClick()
+        compose.onNodeWithText("Read by Jefferson Vale").assert(opensWith("Open narrator page")).performClick()
+
+        assertThat(opened).containsExactly("author", "narrator").inOrder()
+    }
+
+    @Test
+    fun `a book with a narrator and no author shows the narrator alone`() {
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    TitleAndAuthor(
+                        title = "Lighthouse Falls",
+                        author = null,
+                        enabled = true,
+                        narrator = "Read by Jefferson Vale",
+                        onOpenNarrator = { opened += "narrator" },
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Read by Jefferson Vale").performClick()
+        assertThat(opened).containsExactly("narrator")
+    }
+
+    private fun opensWith(label: String) = SemanticsMatcher("on-click label is $label") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == label
+    }
 }

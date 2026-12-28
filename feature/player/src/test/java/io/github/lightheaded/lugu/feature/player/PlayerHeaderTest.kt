@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
+import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.playback.NowPlaying
 import io.github.lightheaded.lugu.playback.StartingItem
 import org.junit.Rule
@@ -151,4 +152,54 @@ class PlayerHeaderTest {
         ledgerId = "ledger",
         isTranscoded = false,
     )
+
+    @Test
+    fun `a loaded book shows its narrator beside the author, with the narrator page behind it`() {
+        val header = playerHeader(oldBook, null, null, ItemNarrator("li_old", "Jefferson Vale"))
+
+        assertThat(header.creditPending).isFalse()
+        assertThat(header.narratorCredit).isEqualTo("Read by Jefferson Vale")
+        assertThat(header.narratorLink).isEqualTo(PlayerLink.Group(BrowseKind.NARRATORS.id, "Jefferson Vale"))
+    }
+
+    @Test
+    fun `the credit line of a book waits for the narrator, and only for this book's`() {
+        listOf(null, ItemNarrator("li_other", "Somebody Else")).forEach { narrator ->
+            val header = playerHeader(oldBook, null, null, narrator)
+
+            assertThat(header.creditPending).isTrue()
+            assertThat(header.narratorCredit).isNull()
+            assertThat(header.narratorLink).isNull()
+        }
+    }
+
+    @Test
+    fun `a book with no narrator shows the author alone and does not wait`() {
+        listOf(null, "", "  ").forEach { name ->
+            val header = playerHeader(oldBook, null, null, ItemNarrator("li_old", name))
+
+            assertThat(header.creditPending).isFalse()
+            assertThat(header.narratorCredit).isNull()
+            assertThat(header.narratorLink).isNull()
+        }
+    }
+
+    @Test
+    fun `an episode never waits for a narrator and never shows one`() {
+        val episode = oldBook.copy(libraryItemId = "li_show", episodeId = "ep_1")
+        val header = playerHeader(episode, null, null, ItemNarrator("li_show", "Jefferson Vale"))
+
+        assertThat(header.creditPending).isFalse()
+        assertThat(header.narratorCredit).isNull()
+        assertThat(playerHeader(episode, null, null, null).creditPending).isFalse()
+    }
+
+    @Test
+    fun `a starting book says Starting and no narrator, also when Room has already answered`() {
+        val header = playerHeader(oldBook, StartingItem("li_new", null), null, ItemNarrator("li_new", "Jefferson Vale"))
+
+        assertThat(header.credit).isEqualTo(STARTING_LABEL)
+        assertThat(header.creditPending).isFalse()
+        assertThat(header.narratorCredit).isNull()
+    }
 }

@@ -37,7 +37,6 @@ import io.github.lightheaded.lugu.core.model.ShowNotes
 import io.github.lightheaded.lugu.core.model.formatLength
 import io.github.lightheaded.lugu.core.model.parseShowNotes
 import io.github.lightheaded.lugu.core.ui.rememberLinkOpener
-import io.github.lightheaded.lugu.core.sync.BrowseKind
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -94,8 +93,8 @@ internal fun playerDetails(
         return PlayerDetails(list, parseShowNotes(episode?.description), link)
     }
     val list = listOfNotNull(
-        item.authorName.clean()?.let { DetailFact("Written by", it, authorLink(it)) },
-        item.narratorName.clean()?.let { DetailFact("Read by", it, PlayerLink.Group(BrowseKind.NARRATORS.id, it)) },
+        item.authorName.clean()?.let { DetailFact("Written by", it, authorLink(item.authorName)) },
+        item.narratorName.clean()?.let { DetailFact("Read by", it, narratorLink(item.narratorName)) },
         series?.let { DetailFact("Series", it.text, it.link) },
         facts.publishedYear.clean()?.let { DetailFact("Year", it) },
         facts.publisher.clean()?.let { DetailFact("Publisher", it) },

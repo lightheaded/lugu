@@ -44,6 +44,21 @@ internal fun titleLink(itemId: String, episodeId: String?): PlayerLink =
 internal fun authorLink(author: String?): PlayerLink? =
     author?.takeIf { it.isNotBlank() }?.let { PlayerLink.Group(BrowseKind.AUTHORS.id, it) }
 
+/**
+ * The narrator of a book leads to the narrator's page.
+ *
+ * The link keeps the name exactly as the mirror holds it, because the page finds its books by
+ * that string. A name with a space at the end is shown without it, but must be asked for with it.
+ */
+internal fun narratorLink(narrator: String?): PlayerLink? =
+    narrator?.takeIf { it.isNotBlank() }?.let { PlayerLink.Group(BrowseKind.NARRATORS.id, it) }
+
+/** What the author link on the credit line says it does to a screen reader. */
+internal const val OPEN_AUTHOR_LABEL = "Open author page"
+
+/** What the narrator link on the credit line says it does to a screen reader. */
+internal const val OPEN_NARRATOR_LABEL = "Open narrator page"
+
 internal val NowPlaying.titleLink: PlayerLink get() = titleLink(libraryItemId, episodeId)
 
 internal val NowPlaying.authorLink: PlayerLink? get() = authorLink(author)

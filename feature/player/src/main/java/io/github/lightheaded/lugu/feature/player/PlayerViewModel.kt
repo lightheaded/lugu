@@ -19,6 +19,7 @@ import io.github.lightheaded.lugu.playback.StartingItem
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -176,6 +177,29 @@ class PlayerViewModel @Inject constructor(
                 ) { positions, item ->
                     if (item?.mediaType == MediaType.PODCAST) null else seriesLine(positions, item?.seriesName)
                 }
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * The narrator of the book on screen, from Room. Null until Room has answered, and the
+     * credit line waits for that answer (see [PlayerHeader.creditPending]). With no account
+     * there is no mirror to ask, so after a short wait the answer is "no narrator", and the
+     * author is shown alone.
+     */
+    val narrator: StateFlow<ItemNarrator?> = combine(account, shownItem) { active, shown -> active to shown }
+        .distinctUntilChanged()
+        .flatMapLatest { (active, shown) ->
+            when {
+                shown == null || shown.episodeId != null -> flowOf(null)
+                active == null -> flow {
+                    emit(null)
+                    delay(NO_ACCOUNT_WAIT_MS)
+                    emit(ItemNarrator(shown.itemId, null))
+                }
+                else -> libraryRepository.observeItem(active, shown.itemId)
+                    .map { item -> ItemNarrator(shown.itemId, item?.narratorName) }
             }
         }
         .distinctUntilChanged()
@@ -360,6 +384,9 @@ class PlayerViewModel @Inject constructor(
         }
     }
 }
+
+/** How long the credit line waits for an account before it shows the author alone. */
+private const val NO_ACCOUNT_WAIT_MS = 500L
 
 /** Whether the transcoding note of [now] is one the listener has put away. */
 internal fun transcodingNoticeGone(

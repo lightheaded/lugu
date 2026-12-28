@@ -34,4 +34,10 @@ class PlayerLinkRoutesTest {
         assertThat(Routes.of(PlayerLink.Group("authors", "Ada Example")))
             .isEqualTo(Routes.browseGroup("authors", "Ada Example"))
     }
+
+    @Test
+    fun `a narrator link opens the narrator page, not the author page`() {
+        assertThat(Routes.of(PlayerLink.Group("narrators", "Jefferson Vale")))
+            .isEqualTo(Routes.browseGroup("narrators", "Jefferson Vale"))
+    }
 }
