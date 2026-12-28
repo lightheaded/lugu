@@ -80,6 +80,8 @@ fun EpisodeScreen(
     modifier: Modifier = Modifier,
     /** Opens the show's own page, from the show's name in the bar. */
     onOpenShow: (itemId: String) -> Unit = {},
+    /** Opens the page of the show's author, by name. */
+    onOpenAuthor: (name: String) -> Unit = {},
     viewModel: EpisodeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -163,6 +165,7 @@ fun EpisodeScreen(
             onPlayNext = viewModel::playNext,
             onAddToQueue = viewModel::addToQueue,
             onSetFinished = viewModel::setFinished,
+            onOpenAuthor = onOpenAuthor,
             modifier = Modifier.fillMaxSize().padding(padding),
         )
     }
@@ -233,6 +236,7 @@ internal fun EpisodeDetail(
     onAddToQueue: () -> Unit,
     onSetFinished: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAuthor: (name: String) -> Unit = {},
 ) {
     val subline = remember(episode) { episodeSubline(episode) }
 
@@ -269,6 +273,10 @@ internal fun EpisodeDetail(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // The same link as on the show's page. The show itself is in the bar.
+                    state.showAuthor?.let { author ->
+                        BrowseGroupLink(name = author, onClick = { onOpenAuthor(author) })
+                    }
                 }
             }
         }

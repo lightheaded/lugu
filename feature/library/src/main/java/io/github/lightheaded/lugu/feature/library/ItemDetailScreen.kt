@@ -1079,7 +1079,7 @@ internal fun BookActionRow(
  * that leads somewhere looks as though it does.
  */
 @Composable
-private fun BrowseGroupLink(
+internal fun BrowseGroupLink(
     name: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,

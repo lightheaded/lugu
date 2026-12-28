@@ -47,6 +47,7 @@ import androidx.navigation.navArgument
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.lightheaded.lugu.core.download.NewEpisodeIntent
 import io.github.lightheaded.lugu.core.model.formatClock
+import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.sync.PlayerSettings
 import io.github.lightheaded.lugu.feature.library.BrowseGroupScreen
 import io.github.lightheaded.lugu.feature.library.BrowseScreen
@@ -764,6 +765,9 @@ private fun LuguApp(
                         navController.openPlayer()
                     },
                     onOpenShow = { navController.navigateFromResumed(Routes.item(it)) },
+                    onOpenAuthor = { name ->
+                        navController.navigateFromResumed(Routes.browseGroup(BrowseKind.AUTHORS.id, name))
+                    },
                 )
             }
 
@@ -808,7 +812,8 @@ private fun LuguApp(
                 PlayerScreen(
                     onBack = { navController.popBackStack() },
                     // The cover and title lead to what plays (the episode, for a podcast), and
-                    // the credit under them to the author or the show. See `PlayerLink`.
+                    // the lines under them to the author, the narrator, the series or the
+                    // podcast. See `PlayerLink`.
                     onOpenLink = { navController.navigateFromResumed(Routes.of(it)) },
                     // The same route Home's top bar opens, so the queue is one screen and
                     // not two. The player is where a listener asks "what is after this",

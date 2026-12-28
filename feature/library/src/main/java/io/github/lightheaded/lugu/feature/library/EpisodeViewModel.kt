@@ -35,6 +35,8 @@ data class EpisodeUiState(
      * before the episode has loaded and after a feed has withdrawn it.
      */
     val showItemId: String? = null,
+    /** Who makes the show, as the mirror holds the name. Null when the feed names nobody. */
+    val showAuthor: String? = null,
     val episode: PodcastEpisode? = null,
     /** The show's cover. Coil's cache serves it offline once it has been seen. */
     val coverUrl: String? = null,
@@ -390,6 +392,7 @@ class EpisodeViewModel @Inject constructor(
                     EpisodeUiState(
                         showTitle = item?.title.orEmpty(),
                         showItemId = itemId,
+                        showAuthor = item?.authorName?.takeIf { it.isNotBlank() },
                         episode = row,
                         coverUrl = "${current.baseUrl}/api/items/$itemId/cover?width=400",
                         progressFraction = own?.progress?.toFloat()?.coerceIn(0f, 1f) ?: 0f,
