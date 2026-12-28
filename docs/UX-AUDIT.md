@@ -698,9 +698,9 @@ Where: `PlayerScreen.kt:196-203` · `PlayerActionRow.kt:48-52`
 
 Where: `PlayerScreen.kt:327-334`
 
-### The mini player's progress bar answers a question nobody asked
+### ~~The mini player's progress bar answers a question nobody asked~~
 
-**Status 19 November.** The bar is spoken (`fix(player)`). Chapter progress is in [#28](https://github.com/lightheaded/lugu/issues/28).
+**Done 28 December** in `feat(player)`. The bar shows the chapter when the second line names one, else the whole item, and a screen reader says which.
 
 **Severity: medium.**
 

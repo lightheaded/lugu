@@ -1468,11 +1468,8 @@ fun MiniPlayer(
                     state.chapter?.title ?: current?.author.orEmpty()
                 },
                 coverUrl = header.coverUrl,
-                progress = when {
-                    header.isStarting -> 0f
-                    state.durationSec > 0 -> (state.positionSec / state.durationSec).toFloat()
-                    else -> 0f
-                },
+                progress = if (header.isStarting) 0f else miniProgress(state),
+                progressOf = if (header.isStarting || state.chapter == null) null else "the chapter",
                 isPlaying = state.isPlaying,
                 isBuffering = state.isBuffering && state.isPlaying,
                 onOpen = onOpen,
@@ -1483,6 +1480,17 @@ fun MiniPlayer(
         }
         floor?.invoke()
     }
+}
+
+/**
+ * How full the mini player's bar is. It answers for the thing the second line names: the
+ * chapter when there is one, else the whole item.
+ */
+internal fun miniProgress(state: PlayerUiState): Float {
+    val inChapter = state.chapter != null
+    val position = if (inChapter) state.chapterPositionSec else state.positionSec
+    val duration = if (inChapter) state.chapterDurationSec else state.durationSec
+    return if (duration > 0) (position / duration).toFloat().coerceIn(0f, 1f) else 0f
 }
 
 /**
@@ -1516,6 +1524,8 @@ internal fun MiniPlayerBar(
     onPlayPause: () -> Unit,
     modifier: Modifier = Modifier,
     isBuffering: Boolean = false,
+    /** What [progress] is a share of, for a screen reader. Null for the whole item. */
+    progressOf: String? = null,
 ) {
     Column(
         modifier = modifier
@@ -1527,8 +1537,11 @@ internal fun MiniPlayerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(2.dp)
-                // Read as a share of the whole item, not a bare percent with no subject.
-                .semantics { stateDescription = "${(progress.coerceIn(0f, 1f) * 100).toInt()}% played" },
+                // Read as a share of something, not a bare percent with no subject.
+                .semantics {
+                    val percent = (progress.coerceIn(0f, 1f) * 100).toInt()
+                    stateDescription = if (progressOf == null) "$percent% played" else "$percent% of $progressOf played"
+                },
         )
         Row(
             modifier = Modifier
