@@ -6,7 +6,7 @@ Offline-first Android app. The local Room database is the source of truth. Modul
 
 - `app` — activity, navigation, instrumented tests
 - `core:model` — pure Kotlin data classes and logic, no Android
-- `core:ui` — shared Compose components (`StatusStrip`, `ReservedMessage`, etc.)
+- `core:ui` — shared Compose components (`StatusStrip`, `ReservedMessage`, `CoverImage` for every cover, etc.)
 - `core:api` — Audiobookshelf client
 - `core:db` — Room database, DAOs, migrations
 - `core:sync` — DataStore preferences, repository, sync logic

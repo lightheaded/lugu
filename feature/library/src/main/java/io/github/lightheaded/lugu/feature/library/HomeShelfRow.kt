@@ -102,6 +102,9 @@ internal fun ShelfRowView(
                     isPlaying = playingNow?.isLoaded(card) == true && playingNow.isPlaying,
                     narrator = if (showNarrator) card.narrator else null,
                     reserveNarratorLine = anyNarrator,
+                    // An episode card opens the episode page, and one podcast can have
+                    // several of them on this shelf.
+                    coverSlot = title.takeIf { card.episodeId == null },
                     modifier = Modifier.width(140.dp),
                 )
             }

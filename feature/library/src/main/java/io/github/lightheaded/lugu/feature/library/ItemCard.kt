@@ -43,6 +43,8 @@ import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.ui.CoverImage
 import io.github.lightheaded.lugu.core.ui.CoverKind
+import io.github.lightheaded.lugu.core.ui.coverLeaves
+import io.github.lightheaded.lugu.core.ui.rememberCoverDeparture
 import io.github.lightheaded.lugu.core.ui.reservedSpace
 
 /**
@@ -66,6 +68,9 @@ import io.github.lightheaded.lugu.core.ui.reservedSpace
  *
  * [isDownloaded] puts a small badge in the top corner: the item plays without a network.
  * It defaults to the row's own flag, which only the Library grid fills in today.
+ *
+ * [coverSlot] names the place of the card on its screen, and lets the cover travel to the book
+ * page (see `CoverTravelHost`). Null for a card that opens an episode.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -83,12 +88,17 @@ internal fun ItemCard(
     isDownloaded: Boolean = row.isDownloaded,
     narrator: String? = null,
     reserveNarratorLine: Boolean = false,
+    coverSlot: String? = null,
 ) {
+    val departs = rememberCoverDeparture(coverSlot, row.item.id)
     Column(
         modifier = modifier.combinedClickable(
             onClickLabel = "open",
             onLongClick = onLongClick,
-            onClick = onClick,
+            onClick = {
+                departs()
+                onClick()
+            },
         ),
     ) {
         Box(
@@ -109,7 +119,7 @@ internal fun ItemCard(
                 // title on both emulators. A merged description for the whole card is
                 // the better form, and it is in the issue on reading order.
                 contentDescription = title,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().coverLeaves(coverSlot, row.item.id),
             )
             if (row.isFinished) {
                 // A finished book gets a tick, not a bar: a full bar and a 97% bar look
@@ -280,3 +290,6 @@ private fun CoverBadge(
 /** The glyph for an item whose cover is missing. */
 internal val LibraryItem.coverKind: CoverKind
     get() = if (mediaType == MediaType.PODCAST) CoverKind.PODCAST else CoverKind.BOOK
+
+/** The [ItemCard] slot of a grid. A screen has one grid, so one name is enough. */
+internal const val GRID_SLOT = "grid"

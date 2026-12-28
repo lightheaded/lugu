@@ -38,7 +38,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -557,7 +556,7 @@ private fun LuguApp(
             }
         },
     ) { shellPadding ->
-        NavHost(
+        CoverNavHost(
             navController = navController,
             startDestination = start,
             enterTransition = pageEnter,
@@ -642,7 +641,7 @@ private fun LuguApp(
                 )
             }
 
-            composable(Routes.HOME) {
+            coverComposable(Routes.HOME) {
                 val playerViewModel: PlayerViewModel = hiltViewModel()
                 HomeScreen(
                     onOpenItem = { navController.navigateFromResumed(Routes.item(it)) },
@@ -700,7 +699,7 @@ private fun LuguApp(
                 )
             }
 
-            composable(
+            coverComposable(
                 route = Routes.ITEM,
                 arguments = listOf(navArgument("itemId") { type = NavType.StringType }),
             ) {
@@ -756,7 +755,7 @@ private fun LuguApp(
                 )
             }
 
-            composable(
+            coverComposable(
                 route = Routes.BROWSE_GROUP,
                 arguments = listOf(
                     navArgument("kind") { type = NavType.StringType },
@@ -824,7 +823,7 @@ private fun LuguApp(
                 )
             }
 
-            composable(
+            coverComposable(
                 route = Routes.COLLECTION,
                 arguments = listOf(navArgument("collectionId") { type = NavType.StringType }),
             ) {

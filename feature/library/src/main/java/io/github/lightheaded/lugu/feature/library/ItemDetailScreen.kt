@@ -97,6 +97,7 @@ import io.github.lightheaded.lugu.core.model.formatLengthCompact
 import io.github.lightheaded.lugu.core.model.formatShortSeconds
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.ui.FittedCover
+import io.github.lightheaded.lugu.core.ui.coverArrives
 import io.github.lightheaded.lugu.core.ui.rememberCoverRatio
 import java.time.Instant
 import java.time.ZoneId
@@ -1020,6 +1021,7 @@ internal fun ItemHeader(
                 width = HEADER_COVER_WIDTH,
                 height = headerCoverHeight(rememberCoverRatio(item.id, coverUrl)),
             ),
+            pictureModifier = Modifier.coverArrives(),
         )
         Column(Modifier.weight(1f)) {
             Text(item.title, style = MaterialTheme.typography.titleLarge)

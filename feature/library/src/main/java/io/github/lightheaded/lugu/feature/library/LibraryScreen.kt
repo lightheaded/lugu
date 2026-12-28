@@ -451,6 +451,7 @@ internal fun LibraryContent(
                                 onLongClick = { selection.onToggle(row.item.id) },
                                 narrator = narratorLine(row.item),
                                 reserveNarratorLine = anyNarrator,
+                                coverSlot = GRID_SLOT,
                                 modifier = Modifier.animateItem(),
                             )
                         }

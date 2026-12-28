@@ -980,7 +980,7 @@ Where: `FastScrollRail.kt:126-133` · `QueueScreen.kt:180-217`
 
 ### Every transition is the stock crossfade; the cover never travels
 
-**Status 19 November.** Pages slide and fade, and the player comes up from the bottom (`fix(app)`). The cover travel is in [#23](https://github.com/lightheaded/lugu/issues/23).
+**Status 28 December.** Pages slide and fade, and the player comes up from the bottom (`fix(app)`). The cover travels from a card to the book page and back, also under a back gesture ([#23](https://github.com/lightheaded/lugu/issues/23)). It does not travel to the full player yet. See "Left open by issue #23" in [BACKLOG.md](BACKLOG.md).
 
 **Severity: medium.**
 
@@ -1002,9 +1002,9 @@ Where: `MainActivity.kt:217` · `HomeScreen.kt:163-183`
 
 Where: `LibraryScreen.kt:189` · `QueueScreen.kt:225` · `DownloadsScreen.kt:208`
 
-### Covers are force-cropped to squares on the hero surfaces
+### ~~Covers are force-cropped to squares on the hero surfaces~~
 
-**Status 19 November.** Open, in [#23](https://github.com/lightheaded/lugu/issues/23).
+**Done 28 December** in `feat(ui)` ([#23](https://github.com/lightheaded/lugu/issues/23)). The book page and the full player fit the whole picture in a box that does not change. Grids, shelves and rows keep their squares.
 
 **Severity: medium.**
 
@@ -1014,9 +1014,9 @@ Where: `LibraryScreen.kt:189` · `QueueScreen.kt:225` · `DownloadsScreen.kt:208
 
 Where: `PlayerScreen.kt:283-298` · `ItemDetailScreen.kt:170-178` · `LibraryScreen.kt:335-346`
 
-### A failed cover is indistinguishable from a loading one
+### ~~A failed cover is indistinguishable from a loading one~~
 
-**Status 19 November.** Open, in [#23](https://github.com/lightheaded/lugu/issues/23).
+**Done 28 December** in `feat(ui)` ([#23](https://github.com/lightheaded/lugu/issues/23)). Every screen draws `CoverImage` from `core/ui`: a tone for each item while the cover loads, and a glyph when there is none.
 
 **Severity: medium.**
 

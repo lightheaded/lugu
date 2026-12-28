@@ -62,6 +62,8 @@ import io.github.lightheaded.lugu.core.sync.StartTab
 import io.github.lightheaded.lugu.core.ui.CoverImage
 import io.github.lightheaded.lugu.core.ui.Status
 import io.github.lightheaded.lugu.core.ui.StatusStrip
+import io.github.lightheaded.lugu.core.ui.coverLeaves
+import io.github.lightheaded.lugu.core.ui.rememberCoverDeparture
 import kotlinx.coroutines.launch
 
 /**
@@ -457,7 +459,13 @@ internal fun ContinueCard(
     onPlayPause: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.fillMaxWidth().clickable(onClickLabel = "open", onClick = onOpen)) {
+    val slot = CONTINUE_SLOT.takeIf { card.episodeId == null }
+    val departs = rememberCoverDeparture(slot, card.itemId)
+    val open = {
+        departs()
+        onOpen()
+    }
+    Card(modifier = modifier.fillMaxWidth().clickable(onClickLabel = "open", onClick = open)) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -468,7 +476,7 @@ internal fun ContinueCard(
                 seed = card.itemId,
                 kind = card.row.item.coverKind,
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.size(88.dp),
+                modifier = Modifier.size(88.dp).coverLeaves(slot, card.itemId),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -526,3 +534,6 @@ internal fun ContinueCard(
         }
     }
 }
+
+/** Where the cover of the [ContinueCard] travels from. The same book is on the first shelf too. */
+private const val CONTINUE_SLOT = "continue-card"

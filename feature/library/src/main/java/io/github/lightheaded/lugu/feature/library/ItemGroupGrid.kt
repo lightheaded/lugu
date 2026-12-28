@@ -262,6 +262,7 @@ internal fun ItemGroupContent(
                         onLongClick = { onToggleSelection(row.item.id) },
                         narrator = if (showNarrator) narratorLine(row.item) else null,
                         reserveNarratorLine = anyNarrator,
+                        coverSlot = GRID_SLOT,
                     )
                     // Under the card rather than over it, so that a volume with no number
                     // does not push its cover out of line with the rest of the row.
