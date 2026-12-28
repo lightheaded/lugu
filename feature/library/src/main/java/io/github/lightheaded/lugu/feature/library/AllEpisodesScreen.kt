@@ -62,8 +62,9 @@ internal data class EpisodesLibrary(
  * The episodes of every podcast in the library, in one list: the Library tab of a podcast
  * library.
  *
- * It has no scaffold, because the shell owns the bars. It draws its own snackbars, because
- * they answer a press on this list and the shell's host belongs to the player.
+ * It has no scaffold, because the shell owns the bars. Its snackbars go to
+ * [snackbarHostState], which the Library tab owns, so that the grid and this list share one
+ * host. The shell's host belongs to the player.
  *
  * This function holds the view model. Everything that is drawn is in [EpisodesPane].
  */
@@ -75,6 +76,7 @@ internal fun EpisodesContent(
     onOpenEpisode: (itemId: String, episodeId: String) -> Unit,
     onPlay: (itemId: String, episodeId: String) -> Unit,
     browseLinks: @Composable () -> Unit,
+    snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
     viewModel: AllEpisodesViewModel = hiltViewModel(),
 ) {
@@ -83,7 +85,6 @@ internal fun EpisodesContent(
     val queryText by viewModel.queryText.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val pendingUndo by viewModel.undo.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
 
     // Back leaves the selection first, as in the grid and on the podcast page.
     BackHandler(enabled = state.selectionActive) { viewModel.clearSelection() }
@@ -107,18 +108,7 @@ internal fun EpisodesContent(
         viewModel.dismissMessage()
     }
 
-    // The change has already happened; this is the way back. The view model ends the offer
-    // when its time is up, and the snackbar goes with it.
-    LaunchedEffect(pendingUndo) {
-        val pending = pendingUndo ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = pending.text,
-            actionLabel = "Undo",
-            withDismissAction = true,
-            duration = SnackbarDuration.Indefinite,
-        )
-        if (result == SnackbarResult.ActionPerformed) viewModel.undo(pending) else viewModel.dismissUndo(pending)
-    }
+    UndoNotice(pendingUndo, snackbarHostState, onUndo = viewModel::undo, onDismiss = viewModel::dismissUndo)
 
     // After the composition and before the list is measured, so the list never draws the new
     // rows at the old place first.
@@ -170,6 +160,30 @@ internal fun EpisodesContent(
         listState = viewModel.listState,
         snackbarHostState = snackbarHostState,
     )
+}
+
+/**
+ * Offers [pending] back in a snackbar. The change has already happened; this is the way back.
+ *
+ * The view model ends the offer when its time is up, and the snackbar goes with it.
+ */
+@Composable
+internal fun UndoNotice(
+    pending: RowUndo?,
+    snackbarHostState: SnackbarHostState,
+    onUndo: (RowUndo) -> Unit,
+    onDismiss: (RowUndo) -> Unit,
+) {
+    LaunchedEffect(pending) {
+        if (pending == null) return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = pending.text,
+            actionLabel = "Undo",
+            withDismissAction = true,
+            duration = SnackbarDuration.Indefinite,
+        )
+        if (result == SnackbarResult.ActionPerformed) onUndo(pending) else onDismiss(pending)
+    }
 }
 
 /** What the controls above the list, the pull and the strip can ask for. */

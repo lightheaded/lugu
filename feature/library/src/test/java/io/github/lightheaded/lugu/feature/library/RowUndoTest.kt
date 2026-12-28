@@ -47,11 +47,26 @@ class RowUndoTest {
 
     @Test
     fun `playing one episode leaves the rest of the batch on offer, and the text counts it`() {
-        val batch = RowUndo.Progress(listOf(change("a"), change("b"), change("c")), true, markedEpisodesLine(3, true))
+        val batch = RowUndo.Progress(listOf(change("a"), change("b"), change("c")), true, markedLine(listOf("a", "b", "c"), true))
         val left = checkNotNull(batch.without("li_pod", "b"))
         assertThat(left.changes.map { it.episodeId }).containsExactly("a", "c").inOrder()
         assertThat(left.text).isEqualTo("Marked 2 episodes as finished")
         assertThat(left.without("li_pod", "a")?.text).isEqualTo("Marked 1 episode as finished")
+    }
+
+    @Test
+    fun `the text names books, episodes, or both`() {
+        assertThat(markedLine(listOf(null), true)).isEqualTo("Marked 1 book as finished")
+        assertThat(markedLine(listOf(null, null), false)).isEqualTo("Marked 2 books as not finished")
+        assertThat(markedLine(listOf(null, "a"), true)).isEqualTo("Marked 2 items as finished")
+    }
+
+    @Test
+    fun `playing one book leaves the other books on offer`() {
+        val books = listOf("li_1", "li_2").map { ProgressChange(it, null, before = null, after = 1L) }
+        val left = RowUndo.Progress(books, true, "Marked 2 books as finished").without("li_1", null)
+        assertThat(left?.changes?.map { it.itemId }).containsExactly("li_2")
+        assertThat(left?.text).isEqualTo("Marked 1 book as finished")
     }
 
     @Test

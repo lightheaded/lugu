@@ -294,13 +294,7 @@ class AllEpisodesViewModel @Inject constructor(
         }
         // The time of an Undo runs here and not in the screen. The tab can leave the screen
         // with an Undo on offer, and its files must still go when the time is up.
-        viewModelScope.launch {
-            undos.current.collectLatest { pending ->
-                if (pending == null) return@collectLatest
-                delay(noticeMillisOf(playbackPrefs).first())
-                undos.dismiss(pending)
-            }
-        }
+        viewModelScope.launch { undos.endOffersAfter(noticeMillisOf(playbackPrefs)) }
     }
 
     /**
@@ -443,7 +437,7 @@ class AllEpisodesViewModel @Inject constructor(
     fun setSelectedFinished(isFinished: Boolean) = onSelected { current, chosen ->
         undos.setFinished(
             current,
-            chosen.map { EpisodeToMark(it.itemId, it.episodeId, it.row.episode.durationSec) },
+            chosen.map { RowToMark(it.itemId, it.episodeId, it.row.episode.durationSec) },
             isFinished,
         )
     }

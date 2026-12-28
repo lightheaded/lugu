@@ -18,6 +18,7 @@ import io.github.lightheaded.lugu.core.sync.CollectionRepository
 import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
 import io.github.lightheaded.lugu.core.sync.LibrarySettings
+import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
 import io.github.lightheaded.lugu.core.sync.QueueRepository
 import javax.inject.Inject
@@ -159,6 +160,7 @@ class LibraryViewModel @Inject constructor(
     private val queueRepository: QueueRepository,
     private val libraryPrefs: LibraryPrefs,
     private val collectionRepository: CollectionRepository,
+    private val playbackPrefs: PlaybackPrefs,
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
@@ -167,6 +169,17 @@ class LibraryViewModel @Inject constructor(
     private val syncNote = MutableStateFlow<SyncNote?>(null)
     private val error = MutableStateFlow<String?>(null)
     private val message = MutableStateFlow<String?>(null)
+
+    private val undos = RowUndos(
+        viewModelScope,
+        authRepository,
+        downloadRepository,
+        progressRepository,
+        onMessage = { message.value = it },
+    )
+
+    /** The last change to the grid's rows that can be taken back, while it still can. */
+    internal val undo: StateFlow<RowUndo?> = undos.current
 
     /**
      * True once a library sync has ended, with or without an answer.
@@ -470,6 +483,9 @@ class LibraryViewModel @Inject constructor(
                     libraryPrefs.setSelectedLibraryId(wanted)
                 }
         }
+        // The time of an Undo runs here and not in the screen: the tab can leave the screen
+        // with an Undo on offer.
+        viewModelScope.launch { undos.endOffersAfter(noticeMillisOf(playbackPrefs)) }
         refresh()
     }
 
@@ -559,6 +575,15 @@ class LibraryViewModel @Inject constructor(
         selection.value = selection.value.cleared()
     }
 
+    internal fun undo(shown: RowUndo) = undos.undo(shown)
+
+    /** The listener closed the notice before its time was up. */
+    internal fun dismissUndo(shown: RowUndo) = undos.dismiss(shown)
+
+    override fun onCleared() {
+        undos.settleOnClose()
+    }
+
     fun dismissMessage() {
         message.value = null
     }
@@ -608,23 +633,17 @@ class LibraryViewModel @Inject constructor(
      * The item's own duration is the fallback because a book nobody has opened has no
      * progress row to read one from, and a finished position of zero seconds would sync a
      * completion the server then computes as nought per cent.
+     *
+     * One Undo covers the whole selection, and puts each position back too. A book that was
+     * played or synced since keeps its newer state. A podcast is left out: it has no
+     * progress of its own, only its episodes have.
      */
     fun setSelectedFinished(isFinished: Boolean) {
-        val chosen = selectedRows()
+        val chosen = selectedRows().filter { it.item.mediaType == MediaType.BOOK }
         if (chosen.isEmpty()) return
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
-            chosen.forEach { row ->
-                progressRepository.setFinished(
-                    account = current,
-                    itemId = row.item.id,
-                    episodeId = null,
-                    isFinished = isFinished,
-                    fallbackDurationSec = row.item.durationSec,
-                )
-            }
-            val verb = if (isFinished) "Marked" else "Unmarked"
-            message.value = "$verb ${countOf(chosen.size)}"
+            undos.setFinished(current, chosen.map { RowToMark(it.item.id, null, it.item.durationSec) }, isFinished)
             clearSelection()
         }
     }

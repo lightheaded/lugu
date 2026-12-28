@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -54,6 +56,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListFilter
+import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.ui.StatusStrip
 import kotlinx.coroutines.delay
@@ -136,8 +139,14 @@ fun LibraryScreen(
         }
     }
 
+    // One host for the tab: the grid and the episodes never show two snackbars at once.
+    val snackbarHostState = remember { SnackbarHostState() }
+    val pendingUndo by viewModel.undo.collectAsStateWithLifecycle()
+    UndoNotice(pendingUndo, snackbarHostState, onUndo = viewModel::undo, onDismiss = viewModel::dismissUndo)
+
     LibraryContent(
         state = state,
+        snackbarHostState = snackbarHostState,
         queryText = queryText,
         coverUrlFor = { viewModel.coverUrl(it) },
         controls = LibraryControlActions(
@@ -179,6 +188,7 @@ fun LibraryScreen(
                 onOpenEpisode = onOpenEpisode,
                 onPlay = onPlay,
                 browseLinks = browseLinks,
+                snackbarHostState = snackbarHostState,
             )
         },
     )
@@ -253,6 +263,8 @@ internal fun LibraryContent(
     view: LibraryTabView = libraryTabView(state, showsPodcastGrid = true),
     /** From the episodes to the podcast grid. */
     onOpenPodcasts: () -> Unit = {},
+    /** Where the grid's Undo is offered. The episode list draws the same host in its place. */
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     /**
      * The episode list, drawn below the chips in place of all the rest. It gets the browse
      * links, because its own selection bar has to replace them.
@@ -466,6 +478,9 @@ internal fun LibraryContent(
                     onDismiss = controls.onDismissStatus,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
+
+                // At the bottom of the grid, so it covers none of the fixed controls.
+                SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -679,7 +694,8 @@ private fun LibrarySelectionBar(
                 if (finishing) "Mark as finished" else "Mark as not finished",
                 if (finishing) Icons.Default.TaskAlt else Icons.Default.RemoveDone,
                 { actions.onSetFinished(finishing) },
-                any,
+                // A podcast has no progress of its own to mark, only its episodes have.
+                selected.any { it.item.mediaType == MediaType.BOOK },
             ),
         ),
     )

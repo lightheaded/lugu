@@ -18,10 +18,14 @@ import io.github.lightheaded.lugu.core.sync.QueueRepository
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
@@ -74,7 +78,7 @@ internal sealed class RowUndo(val text: String) {
     ) : RowUndo(text) {
         /**
          * This offer without the episode that now plays, or null when nothing is left of it.
-         * The text counts again, because it names how many episodes an Undo puts back. A null
+         * The text counts again, because it names how many rows an Undo puts back. A null
          * [episodeId] means every episode of the item.
          */
         fun without(itemId: String, episodeId: String?): Progress? {
@@ -82,16 +86,27 @@ internal sealed class RowUndo(val text: String) {
             return when (left.size) {
                 0 -> null
                 changes.size -> this
-                else -> Progress(left, isFinished, markedEpisodesLine(left.size, isFinished))
+                else -> Progress(left, isFinished, markedLine(left.map { it.episodeId }, isFinished))
             }
         }
     }
 }
 
-/** The receipt for a finished mark on a selection. */
-internal fun markedEpisodesLine(count: Int, isFinished: Boolean): String {
-    val episodes = if (count == 1) "1 episode" else "$count episodes"
-    return "Marked $episodes as ${if (isFinished) "finished" else "not finished"}"
+/** The receipt for a finished mark on a selection, whose rows are named by [episodeIds]. */
+internal fun markedLine(episodeIds: List<String?>, isFinished: Boolean): String =
+    "Marked ${countOfRows(episodeIds)} as ${if (isFinished) "finished" else "not finished"}"
+
+/**
+ * "3 books", "3 episodes", or "3 items" for a mix of the two. A null id is a book, because
+ * only an episode has one.
+ */
+internal fun countOfRows(episodeIds: List<String?>): String {
+    val noun = when {
+        episodeIds.all { it == null } -> "book"
+        episodeIds.none { it == null } -> "episode"
+        else -> "item"
+    }
+    return if (episodeIds.size == 1) "1 $noun" else "${episodeIds.size} ${noun}s"
 }
 
 /**
@@ -121,29 +136,32 @@ internal fun rowsToSettle(older: RowUndo, next: RowUndo?): List<DownloadEntity> 
  */
 internal data class RemovedDownload(
     val itemId: String,
-    val episodeId: String,
+    val episodeId: String?,
     val deferred: DownloadEntity?,
 )
 
 /**
- * One episode's progress from [before] a finished mark. [after] is the row's `lastUpdateMs`
+ * One book's or episode's progress from [before] a finished mark. [after] is the row's `lastUpdateMs`
  * right after the mark: undo applies only while nothing newer (playback, a sync) has written
  * the row.
  */
 internal data class ProgressChange(
     val itemId: String,
-    val episodeId: String,
+    val episodeId: String?,
     val before: MediaProgress?,
     val after: Long?,
 )
 
-/** One episode that a finished mark is about, with the length to use when nothing is stored. */
-internal data class EpisodeToMark(val itemId: String, val episodeId: String, val durationSec: Double)
+/**
+ * One book or episode that a finished mark is about, with the length to use when nothing is
+ * stored. A book has no [episodeId].
+ */
+internal data class RowToMark(val itemId: String, val episodeId: String?, val durationSec: Double)
 
 /**
- * The undo offer for a screen of episode rows: one change at a time, as on the podcast page.
+ * The undo offer for a screen of rows: one change at a time, as on the podcast page.
  *
- * Shared by the episode page and the Library tab's episode list, so both keep the same
+ * Shared by the episode page and by the lists of the Library tab, so all keep the same
  * promise. A newer change settles the older one first, as a timeout would.
  */
 internal class RowUndos(
@@ -213,26 +231,26 @@ internal class RowUndos(
         durationSec: Double,
     ): Unit = mark(
         account,
-        listOf(EpisodeToMark(itemId, episodeId, durationSec)),
+        listOf(RowToMark(itemId, episodeId, durationSec)),
         isFinished,
         if (isFinished) "Marked as finished" else "Marked as not finished",
     )
 
-    /** The batch form: one direction for all of [episodes], behind one Undo. */
+    /** The batch form: one direction for all of [rows], behind one Undo. */
     suspend fun setFinished(
         account: ActiveAccount,
-        episodes: List<EpisodeToMark>,
+        rows: List<RowToMark>,
         isFinished: Boolean,
-    ): Unit = mark(account, episodes, isFinished, markedEpisodesLine(episodes.size, isFinished))
+    ): Unit = mark(account, rows, isFinished, markedLine(rows.map { it.episodeId }, isFinished))
 
     private suspend fun mark(
         account: ActiveAccount,
-        episodes: List<EpisodeToMark>,
+        rows: List<RowToMark>,
         isFinished: Boolean,
         text: String,
     ) {
-        if (episodes.isEmpty()) return
-        val changes = episodes.map {
+        if (rows.isEmpty()) return
+        val changes = rows.map {
             val before = progressRepository.snapshot(account, it.itemId, it.episodeId)
             progressRepository.setFinished(account, it.itemId, it.episodeId, isFinished, it.durationSec)
             val after = progressRepository.snapshot(account, it.itemId, it.episodeId)?.lastUpdateMs
@@ -299,6 +317,20 @@ internal class RowUndos(
     fun dropProgressUndo(itemId: String, episodeId: String?) {
         val last = pending.value as? RowUndo.Progress ?: return
         pending.compareAndSet(last, last.without(itemId, episodeId))
+    }
+
+    /**
+     * Ends each offer when its time is up, for as long as the caller runs this.
+     *
+     * For a list whose view model outlives the screen: the tab can leave with an Undo on
+     * offer, and a deferred delete must still free its files when the time is up.
+     */
+    suspend fun endOffersAfter(noticeMillis: Flow<Long>) {
+        pending.collectLatest { shown ->
+            if (shown == null) return@collectLatest
+            delay(noticeMillis.first())
+            dismiss(shown)
+        }
     }
 
     /**
