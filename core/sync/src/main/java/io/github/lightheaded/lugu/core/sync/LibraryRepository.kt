@@ -381,6 +381,18 @@ class LibraryRepository @Inject constructor(
     }
 
     /**
+     * The ids of the abridged books in one series.
+     *
+     * Read from the stored payload and only for one series, which is a few dozen rows at most.
+     * The text check comes first, so that only a payload that can say yes is parsed. That is
+     * cheap enough to need no column, and a list of the whole library must not do it.
+     */
+    fun observeAbridgedInSeries(account: ActiveAccount, name: String): Flow<Set<String>> =
+        itemDao.observeBySeries(account.serverId, account.userId, name).map { rows ->
+            rows.filter { isAbridged(it.rawJson) }.map { it.id }.toSet()
+        }
+
+    /**
      * One search across everything the phone shows: items, episodes, authors, narrators
      * and series. See [SearchEverything] for how each kind is matched.
      *
@@ -1054,6 +1066,9 @@ internal fun itemFactsOf(rawJson: String?): ItemFacts {
         audioBitRates = if (bitRates.isEmpty()) null else bitRates.min()..bitRates.max(),
     )
 }
+
+internal fun isAbridged(rawJson: String?): Boolean =
+    rawJson != null && "\"abridged\":true" in rawJson && itemFactsOf(rawJson).isAbridged
 
 /**
  * This payload with the audio files of the [stored] one, when it has none itself.

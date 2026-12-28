@@ -166,6 +166,8 @@ data class BrowseGroupUiState(
      * podcast is in no series, so that page has no series order to offer.
      */
     val hasBooks: Boolean = true,
+    /** On a series page, what tells two books with the same number apart. See [sameBookHints]. */
+    val hints: Map<String, String> = emptyMap(),
     /** False only until the first emission, so an empty page does not flash "nothing here". */
     val loaded: Boolean = false,
 )
@@ -225,13 +227,19 @@ class BrowseGroupViewModel @Inject constructor(
                     libraryRepository.observeGroupItems(current, kind, name),
                     progressRepository.observeAll(current),
                     downloadRepository.observeAll(current),
-                ) { items, progress, downloads ->
+                    if (kind == BrowseKind.SERIES) {
+                        libraryRepository.observeAbridgedInSeries(current, name)
+                    } else {
+                        flowOf(emptySet())
+                    },
+                ) { items, progress, downloads, abridged ->
                     val byItem = ItemProgress.byItem(progress)
                     val lastPlayed = ItemProgress.lastPlayedByItem(progress)
                     val downloaded = ItemProgress.downloadedItemIds(downloads)
                     GroupRows(
                         rows = items.map { LibraryRow(it, byItem[it.id], isDownloaded = it.id in downloaded) },
                         lastPlayed = lastPlayed,
+                        abridged = abridged,
                     )
                 }
             }
@@ -256,6 +264,11 @@ class BrowseGroupViewModel @Inject constructor(
                 sort = sort,
                 filter = filter,
                 hasBooks = hasBooks,
+                hints = if (kind == BrowseKind.SERIES) {
+                    sameBookHints(all, name, answer?.abridged.orEmpty())
+                } else {
+                    emptyMap()
+                },
                 loaded = answer != null,
             )
         }

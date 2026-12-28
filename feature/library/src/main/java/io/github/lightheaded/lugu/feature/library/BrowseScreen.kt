@@ -253,6 +253,7 @@ internal fun BrowseGroupContent(
         caption = { row ->
             if (state.kind == BrowseKind.SERIES) seriesSequenceLabelWithin(row.item.seriesName, state.name) else null
         },
+        hint = { row -> state.hints[row.item.id] },
     )
 }
 

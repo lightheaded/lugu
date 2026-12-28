@@ -1131,13 +1131,30 @@ private fun AuthorPagePreview() {
     }
 }
 
+/** The series with a second, abridged recording of its first book beside the full one. */
+private val BREAKWATER_TWICE = listOf(
+    BREAKWATER.first().let { it.copy(item = it.item.copy(narratorName = "Jefferson Vale")) },
+    LibraryRow(
+        book(
+            "bw_1b",
+            "Lighthouse Wakes",
+            "James T. R. Corven",
+            series = "The Breakwater #1",
+            narrator = "Wren Harbourne",
+            hours = 3.0,
+        ),
+        null,
+    ),
+) + BREAKWATER.drop(1)
+
 @Composable
 private fun SeriesPagePreview() {
     val state = BrowseGroupUiState(
         kind = BrowseKind.SERIES,
         name = "The Breakwater",
-        rows = BREAKWATER,
-        total = BREAKWATER.size,
+        rows = BREAKWATER_TWICE,
+        total = BREAKWATER_TWICE.size,
+        hints = sameBookHints(BREAKWATER_TWICE, "The Breakwater", abridged = setOf("bw_1b")),
         sort = ItemSort.SERIES,
         loaded = true,
     )

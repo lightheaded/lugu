@@ -1,8 +1,10 @@
 package io.github.lightheaded.lugu.core.sync
 
 import com.google.common.truth.Truth.assertThat
+import io.github.lightheaded.lugu.core.api.AbsJson
 import io.github.lightheaded.lugu.core.api.LibraryItemDto
 import io.github.lightheaded.lugu.core.api.MediaDto
+import io.github.lightheaded.lugu.core.api.MetadataDto
 import io.github.lightheaded.lugu.core.model.ItemFacts
 import org.junit.Test
 
@@ -53,6 +55,18 @@ class ItemFactsTest {
         assertThat(facts.audioFileCount).isEqualTo(3)
         assertThat(facts.audioCodecs).containsExactly("mp3", "QuickTime / MOV").inOrder()
         assertThat(facts.audioBitRates).isEqualTo(64_000L..128_000L)
+    }
+
+    @Test
+    fun `abridged is read from the stored field and never from the words of a description`() {
+        fun stored(metadata: MetadataDto) = AbsJson.encodeToString(
+            LibraryItemDto.serializer(),
+            LibraryItemDto(id = "li_falls", media = MediaDto(metadata = metadata)),
+        )
+
+        assertThat(isAbridged(stored(MetadataDto(abridged = true)))).isTrue()
+        assertThat(isAbridged(stored(MetadataDto(description = "\"abridged\":true")))).isFalse()
+        assertThat(isAbridged(null)).isFalse()
     }
 
     private val opened = """{"id":"li_falls","media":{"size":500,"audioFiles":[{"codec":"mp3","bitRate":64000}]}}"""
