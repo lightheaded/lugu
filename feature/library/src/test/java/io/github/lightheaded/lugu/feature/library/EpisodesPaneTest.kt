@@ -85,7 +85,7 @@ class EpisodesPaneTest {
     }
 
     @Test
-    fun `a selection replaces the links with its bar, and a tap then picks`() {
+    fun `a selection covers the links with its bar, and a tap then picks`() {
         draw(
             AllEpisodesUiState(
                 libraryId = "lib_pods",

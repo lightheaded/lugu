@@ -2,8 +2,11 @@ package io.github.lightheaded.lugu.feature.library
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -15,6 +18,7 @@ import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,7 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import io.github.lightheaded.lugu.core.ui.reservedSpace
 
 /** One thing that can be done to a selection. */
 data class SelectionAction(
@@ -137,6 +143,56 @@ fun SelectionBar(
             LeaveSelection(onClear)
             SelectedCount(selectedCount, Modifier.weight(1f))
             SelectionIcons(actions, onSelectAll)
+        }
+    }
+}
+
+/**
+ * [content], or [bar] drawn over it while a selection runs.
+ *
+ * The content keeps its space under the bar, so the start of a selection moves nothing, and
+ * the row under the finger stays under the finger. The bar takes every touch meant for the
+ * content, and a screen reader does not find the content under it. So only controls that
+ * have no use during a selection go in here.
+ */
+@Composable
+internal fun SelectionSlot(
+    selectionActive: Boolean,
+    bar: @Composable (Modifier) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Box(if (selectionActive) Modifier.reservedSpace(visible = false) else Modifier) { content() }
+        if (selectionActive) bar(Modifier.matchParentSize())
+    }
+}
+
+/**
+ * The end of a list row: its own [controls], or a tick in the same space while a selection
+ * runs.
+ *
+ * The space is fixed, so the text beside it never wraps in another way and no row changes
+ * its height. The controls are not drawn during a selection at all: a bar that acts on eight
+ * rows and a button that acts on one, side by side, is a trap. The tick is not clickable on
+ * its own, because the whole row toggles.
+ */
+@Composable
+internal fun RowTrailingSlot(
+    selectionActive: Boolean,
+    isSelected: Boolean,
+    size: DpSize,
+    modifier: Modifier = Modifier,
+    controls: @Composable RowScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier.width(size.width).heightIn(min = size.height),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        if (selectionActive) {
+            Checkbox(checked = isSelected, onCheckedChange = null, modifier = Modifier.padding(end = 10.dp))
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, content = controls)
         }
     }
 }

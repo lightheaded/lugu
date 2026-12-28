@@ -256,9 +256,9 @@ Where: `LibraryScreen.kt:347-360` · `LibraryViewModel.kt:52, 60-68`
 
 Where: `BrowseScreen.kt:230-235` · `CollectionsScreen.kt:236-242` · `LibraryScreen.kt:201`
 
-### Entering selection mode jolts the whole screen
+### ~~Entering selection mode jolts the whole screen~~
 
-**Status 19 November.** Open, in [#26](https://github.com/lightheaded/lugu/issues/26).
+**Done 28 December** in `feat(library)` ([#26](https://github.com/lightheaded/lugu/issues/26)). The bar covers the browse links in their own space, and the search and the filters stay. A row shows its tick in the space of its buttons. `SelectionLayoutTest` measures that nothing moves. The rows of Up next are not in this change.
 
 **Severity: medium.**
 
@@ -268,9 +268,9 @@ Where: `BrowseScreen.kt:230-235` · `CollectionsScreen.kt:236-242` · `LibrarySc
 
 Where: `LibraryScreen.kt:135-157`
 
-### The selection bar lives in a different place on each screen
+### ~~The selection bar lives in a different place on each screen~~
 
-**Status 19 November.** Open, in [#26](https://github.com/lightheaded/lugu/issues/26).
+**Done 28 December** in `feat(library)` ([#26](https://github.com/lightheaded/lugu/issues/26)). It takes the place of the top bar where a screen has one, with the same height. On the Library tab it is pinned above the list, below the library chips.
 
 **Severity: medium.**
 

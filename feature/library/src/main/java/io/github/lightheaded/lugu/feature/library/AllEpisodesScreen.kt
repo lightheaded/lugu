@@ -238,23 +238,24 @@ internal fun EpisodesPane(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     Column(modifier = modifier) {
-        if (state.selectionActive) {
-            EpisodesSelectionBar(state.selected, selection)
-        } else {
-            browseLinks()
-            ListControlsBar(
-                query = queryText,
-                onQueryChange = actions.onQueryChange,
-                searchPlaceholder = "Search",
-                searchDescription = "Search by episode title or podcast",
-                sortOptions = EpisodeSort.entries.map { SortOption(it.id, it.label) },
-                selectedSortId = state.sort.id,
-                onSortSelected = { actions.onSortSelected(EpisodeSort.fromId(it)) },
-                filters = ListFilter.entries,
-                selectedFilter = state.filter,
-                onFilterSelected = actions.onFilterSelected,
-            )
-        }
+        // Over the links only, as in the grid, so no row moves when a selection starts.
+        SelectionSlot(
+            selectionActive = state.selectionActive,
+            bar = { slot -> EpisodesSelectionBar(state.selected, selection, slot) },
+            content = browseLinks,
+        )
+        ListControlsBar(
+            query = queryText,
+            onQueryChange = actions.onQueryChange,
+            searchPlaceholder = "Search",
+            searchDescription = "Search by episode title or podcast",
+            sortOptions = EpisodeSort.entries.map { SortOption(it.id, it.label) },
+            selectedSortId = state.sort.id,
+            onSortSelected = { actions.onSortSelected(EpisodeSort.fromId(it)) },
+            filters = ListFilter.entries,
+            selectedFilter = state.filter,
+            onFilterSelected = actions.onFilterSelected,
+        )
         // Always drawn, empty until there is a count, so the list does not move down
         // when the count arrives.
         Text(
@@ -326,11 +327,16 @@ internal fun EpisodesPane(
 
 /** The bar of one podcast's page, with the same actions in the same order. */
 @Composable
-private fun EpisodesSelectionBar(chosen: List<AllEpisodesRow>, actions: EpisodeSelectionActions) {
+private fun EpisodesSelectionBar(
+    chosen: List<AllEpisodesRow>,
+    actions: EpisodeSelectionActions,
+    modifier: Modifier = Modifier,
+) {
     SelectionBar(
         selectedCount = chosen.size,
         onClear = actions.onClear,
         onSelectAll = actions.onSelectAll,
+        modifier = modifier,
         actions = selectionActions(
             facts = episodeSelectionFacts(chosen.map { it.row }),
             onSetFinished = actions.onSetFinished,

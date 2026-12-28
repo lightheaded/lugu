@@ -741,8 +741,8 @@ private fun EpisodesTabPreview() {
  * length — and on a grid that means acting on the wrong eight books.
  *
  * The selection bar comes from the state rather than from a hand-built bar, so the picture
- * also proves what the screen replaces while a selection runs: the browse links and the
- * search row go, and the picker chips stay.
+ * also proves what the bar covers while a selection runs: the browse links go, and the picker
+ * chips, the search and the filters stay.
  */
 @Composable
 private fun LibrarySelectionPreview() {

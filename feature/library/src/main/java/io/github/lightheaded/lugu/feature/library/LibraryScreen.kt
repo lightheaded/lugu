@@ -193,7 +193,7 @@ fun LibraryScreen(
  * What the controls above the grid can ask for.
  *
  * One class rather than six loose parameters, and grouped the way the screen groups the
- * controls themselves: this is the row that is on screen while no selection runs.
+ * controls themselves.
  */
 internal data class LibraryControlActions(
     val onSelectLibrary: (String) -> Unit,
@@ -207,7 +207,7 @@ internal data class LibraryControlActions(
 /**
  * What a selection can ask for.
  *
- * The counterpart group: the bar that replaces the controls once rows are picked, plus the
+ * The counterpart group: the bar that covers the browse links once rows are picked, plus the
  * tap and the long press on a card, which are how a selection grows and shrinks.
  */
 internal data class LibrarySelectionActions(
@@ -264,7 +264,7 @@ internal fun LibraryContent(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     /**
      * The episode list, drawn below the chips in place of all the rest. It gets the browse
-     * links, because its own selection bar has to replace them.
+     * links, because its own selection bar has to cover them.
      */
     episodes: @Composable (browseLinks: @Composable () -> Unit) -> Unit = {},
 ) {
@@ -325,15 +325,21 @@ internal fun LibraryContent(
     Column(modifier = modifier) {
         LibraryChips(state, controls.onSelectLibrary)
 
-        if (state.selectionActive) {
-            val selected = state.items.filter { it.item.id in state.selectedIds }
-            SelectionBar(
-                selectedCount = selected.size,
-                onClear = selection.onClear,
-                onSelectAll = selection.onSelectAll,
-                actions = itemSelectionActions(selected, selection) { showCollectionPicker = true },
-            )
-        } else {
+        // The bar covers the links only, so the grid does not move and the chips, the search
+        // and the filters stay in reach. A filter is a good way to pick the right rows.
+        SelectionSlot(
+            selectionActive = state.selectionActive,
+            bar = { slot ->
+                val selected = state.items.filter { it.item.id in state.selectedIds }
+                SelectionBar(
+                    selectedCount = selected.size,
+                    onClear = selection.onClear,
+                    onSelectAll = selection.onSelectAll,
+                    actions = itemSelectionActions(selected, selection) { showCollectionPicker = true },
+                    modifier = slot,
+                )
+            },
+        ) {
             BrowseLinks(
                 onBrowse = onBrowse,
                 onOpenCollections = onOpenCollections,
@@ -341,45 +347,45 @@ internal fun LibraryContent(
                 switchLabel = "Episodes".takeIf { state.isPodcastLibrary },
                 onSwitch = onOpenEpisodes,
             )
-
-            // While undecided, these could be the wrong controls: the episodes have their own.
-            if (view == LibraryTabView.GRID) ListControlsBar(
-                query = queryText,
-                onQueryChange = controls.onQueryChange,
-                // One word, because this box is the only child of its row that carries a
-                // weight: the sort chip takes its natural width first, so "Recently added"
-                // leaves the box narrower than "Title" does. The old label listed every
-                // field a query reaches and was cut after the first of them, which said
-                // the opposite of the truth — a box that looks like it matches titles and
-                // nothing else. The fields are now named where there is room to read them:
-                // to a screen reader through the search description, and to everybody in
-                // the no-matches line, which is the moment the question gets asked.
-                searchPlaceholder = "Search",
-                searchDescription = SEARCH_FIELDS,
-                // Size is offered on the downloads screen, where it means bytes on the
-                // phone. The server's own size field counts the ebook and anything flagged
-                // excluded, so ordering the library by it would rank books by something
-                // nobody fetched.
-                // Latest episode is offered only where there are episodes. In a book
-                // library every row would tie, and the grid would show title order under a
-                // chip that claims a different one.
-                // Recently played is offered in both kinds of library: books and episodes
-                // both have progress rows to read the time from.
-                // Series order is offered only in a book library: a podcast is in no series,
-                // so every row would tie. "As arranged" belongs to a list somebody ordered by
-                // hand, and the grid's arrival order is only the database's.
-                sortOptions = ItemSort.entries
-                    .filter { it != ItemSort.SIZE && it != ItemSort.ARRANGED }
-                    .filter { it != ItemSort.LATEST_EPISODE || state.isPodcastLibrary }
-                    .filter { it != ItemSort.SERIES || !state.isPodcastLibrary }
-                    .map { SortOption(it.id, it.label) },
-                selectedSortId = state.sort.id,
-                onSortSelected = { controls.onSortSelected(ItemSort.fromId(it)) },
-                filters = ListFilter.entries,
-                selectedFilter = state.filter,
-                onFilterSelected = controls.onFilterSelected,
-            )
         }
+
+        // While undecided, these could be the wrong controls: the episodes have their own.
+        if (view == LibraryTabView.GRID) ListControlsBar(
+            query = queryText,
+            onQueryChange = controls.onQueryChange,
+            // One word, because this box is the only child of its row that carries a
+            // weight: the sort chip takes its natural width first, so "Recently added"
+            // leaves the box narrower than "Title" does. The old label listed every
+            // field a query reaches and was cut after the first of them, which said
+            // the opposite of the truth — a box that looks like it matches titles and
+            // nothing else. The fields are now named where there is room to read them:
+            // to a screen reader through the search description, and to everybody in
+            // the no-matches line, which is the moment the question gets asked.
+            searchPlaceholder = "Search",
+            searchDescription = SEARCH_FIELDS,
+            // Size is offered on the downloads screen, where it means bytes on the
+            // phone. The server's own size field counts the ebook and anything flagged
+            // excluded, so ordering the library by it would rank books by something
+            // nobody fetched.
+            // Latest episode is offered only where there are episodes. In a book
+            // library every row would tie, and the grid would show title order under a
+            // chip that claims a different one.
+            // Recently played is offered in both kinds of library: books and episodes
+            // both have progress rows to read the time from.
+            // Series order is offered only in a book library: a podcast is in no series,
+            // so every row would tie. "As arranged" belongs to a list somebody ordered by
+            // hand, and the grid's arrival order is only the database's.
+            sortOptions = ItemSort.entries
+                .filter { it != ItemSort.SIZE && it != ItemSort.ARRANGED }
+                .filter { it != ItemSort.LATEST_EPISODE || state.isPodcastLibrary }
+                .filter { it != ItemSort.SERIES || !state.isPodcastLibrary }
+                .map { SortOption(it.id, it.label) },
+            selectedSortId = state.sort.id,
+            onSortSelected = { controls.onSortSelected(ItemSort.fromId(it)) },
+            filters = ListFilter.entries,
+            selectedFilter = state.filter,
+            onFilterSelected = controls.onFilterSelected,
+        )
 
         // What a sync is doing, what a batch action just did and why either failed used to
         // be three lines of text right here, between the controls and the grid. Each of

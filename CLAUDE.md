@@ -160,6 +160,22 @@ The Downloads screen has two sections under one set of controls. The search and 
 act on both. The sort acts on the downloaded section only: the queue section keeps the
 order in which the downloads start, which the listener sets by hand, so it has no sort.
 
+## Selection is the same in every list
+
+**A long press picks, in every grid and list of books, podcasts or episodes** (issue #26,
+28 December 2026). The queue is the one exception: a long press drags there, and the top bar
+starts the selection. Home's shelves have none, because "See all" opens the grid.
+
+- While a selection runs, a tap toggles. It never opens a page and never plays.
+- The actions come from `selectionActions` in `SelectionBars.kt`, so the names, the icons and
+  the order are the same in each list. Do not write a bar by hand for a new list of items.
+- The bar is `SelectionTopBar` where the screen has a top bar. On the Library tab it is
+  `SelectionBar` in a `SelectionSlot`, over the browse links and below the library chips.
+- **The start of a selection moves nothing.** A row puts its tick in the space of its own
+  buttons (`RowTrailingSlot`). `SelectionLayoutTest` measures it: add each new kind of row.
+- Back leaves the selection first.
+- A grid of items uses `ItemBatch`, which acts on books only and offers one Undo.
+
 ## Play never waits on the network for a downloaded item
 
 **A downloaded book or episode starts from Room at once. Nothing on the play path waits

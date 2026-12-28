@@ -81,6 +81,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -458,6 +459,9 @@ private fun CollectionMembershipDialog(
     )
 }
 
+/** The space of an episode row's three controls, each in a 48 dp slot. */
+private val EPISODE_CONTROLS = DpSize(144.dp, 48.dp)
+
 /** What can be done to a handful of episodes at once, in the place of the top bar. */
 @Composable
 private fun EpisodeSelectionBar(state: ItemDetailUiState, viewModel: ItemDetailViewModel) {
@@ -552,11 +556,6 @@ internal fun EpisodeRowView(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selectionActive) {
-            // The tick is not separately clickable: the whole row toggles, so a tap that
-            // lands next to the box does the same thing as one that lands on it.
-            Checkbox(checked = isSelected, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
-        }
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -592,9 +591,7 @@ internal fun EpisodeRowView(
                 )
             }
         }
-        // The per-row controls stand down in selection mode: a bar that acts on eight
-        // episodes and a button that acts on one, side by side, is a trap.
-        if (!selectionActive) {
+        RowTrailingSlot(selectionActive, isSelected, EPISODE_CONTROLS) {
             // Each control draws at 40 dp but takes a 48 dp slot, so the three of them
             // no longer share edges: a tap that lands between two of them goes to the
             // nearer one, not to the row behind it, which opens the episode.
