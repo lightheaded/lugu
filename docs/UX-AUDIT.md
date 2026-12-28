@@ -650,9 +650,9 @@ Where: `PlayerScreen.kt:147-166` · `SkipRegionEnforcer.kt:48-62`
 
 Where: `PlayerScreen.kt:343-383`
 
-### The time labels are inert and ignore playback speed
+### ~~The time labels are inert and ignore playback speed~~
 
-**Status 19 November.** Open, in [#28](https://github.com/lightheaded/lugu/issues/28).
+**Done 28 December** in `feat(player)`. A tap on the right label goes from the time left, to the time left at the current speed, to the time of day when the item ends. The choice is kept.
 
 **Severity: medium.**
 

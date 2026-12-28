@@ -25,6 +25,18 @@ import kotlinx.coroutines.flow.map
 
 private val Context.playbackPrefsStore: DataStore<Preferences> by preferencesDataStore(name = "lugu_playback")
 
+/** The three things the time at the end of the player's seek bar can say. */
+enum class TimeLabel {
+    /** The audio that is left. */
+    REMAINING,
+
+    /** How long that audio takes at the speed in use. */
+    REMAINING_AT_SPEED,
+
+    /** The time of day when it ends, if it plays on from now. */
+    END_TIME,
+}
+
 /**
  * Playback preferences and player settings, all device-local.
  *
@@ -251,6 +263,15 @@ class PlaybackPrefs @Inject constructor(
 
     suspend fun setPlayerPage(page: Int) {
         store.edit { it[PLAYER_PAGE] = page.coerceIn(0, 1) }
+    }
+
+    /** What the time at the end of the player's seek bar says. Kept for every item. */
+    val timeLabel: Flow<TimeLabel> = store.data.map { stored ->
+        TimeLabel.entries.firstOrNull { it.name == stored[TIME_LABEL] } ?: TimeLabel.REMAINING
+    }
+
+    suspend fun setTimeLabel(label: TimeLabel) {
+        store.edit { it[TIME_LABEL] = label.name }
     }
 
     suspend fun setResumeRewindEnabled(enabled: Boolean) {
@@ -516,6 +537,7 @@ class PlaybackPrefs @Inject constructor(
         val AUTO_PLAY_WAIT = intPreferencesKey("auto_play_wait_sec")
         val AUTO_PLAY_DEVICES = stringSetPreferencesKey("auto_play_devices")
         val PLAYER_PAGE = intPreferencesKey("player_page")
+        val TIME_LABEL = stringPreferencesKey("player_time_label")
         val RESUME_REWIND_ENABLED = booleanPreferencesKey("resume_rewind_enabled")
 
         /** The longest rewind a setting may ask for: ten minutes. */

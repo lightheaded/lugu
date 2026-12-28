@@ -11,6 +11,7 @@ import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.BookmarkRepository
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
 import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
+import io.github.lightheaded.lugu.core.sync.TimeLabel
 import io.github.lightheaded.lugu.playback.NowPlaying
 import io.github.lightheaded.lugu.playback.PlaybackConnection
 import io.github.lightheaded.lugu.playback.ScanJump
@@ -70,6 +71,14 @@ class PlayerViewModel @Inject constructor(
 
     fun setPlayerPage(page: Int) {
         viewModelScope.launch { playbackPrefs.setPlayerPage(page) }
+    }
+
+    /** What the time at the end of the seek bar says. A tap on it changes the answer. */
+    val timeLabel: StateFlow<TimeLabel> = playbackPrefs.timeLabel
+        .stateIn(viewModelScope, SharingStarted.Eagerly, TimeLabel.REMAINING)
+
+    fun setTimeLabel(label: TimeLabel) {
+        viewModelScope.launch { playbackPrefs.setTimeLabel(label) }
     }
 
     val state = connection.state

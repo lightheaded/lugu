@@ -107,6 +107,7 @@ import io.github.lightheaded.lugu.core.model.formatLength
 import io.github.lightheaded.lugu.core.model.formatSpeedNumber
 import io.github.lightheaded.lugu.core.sync.PlayerSettings
 import io.github.lightheaded.lugu.core.sync.SpeedSettings
+import io.github.lightheaded.lugu.core.sync.TimeLabel
 import io.github.lightheaded.lugu.core.sync.TransportButton
 import io.github.lightheaded.lugu.core.ui.Status
 import io.github.lightheaded.lugu.core.ui.StatusStrip
@@ -479,6 +480,7 @@ private fun PortraitPlayerContent(
     onHistory: () -> Unit,
     onOpenQueue: () -> Unit,
 ) {
+    val timeLabel by viewModel.timeLabel.collectAsStateWithLifecycle()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -549,6 +551,9 @@ private fun PortraitPlayerContent(
             onScrubFinished = onScrubFinished,
             enabled = !header.isStarting,
             chapters = chapters,
+            speed = state.speed,
+            timeLabel = timeLabel,
+            onTimeLabel = viewModel::setTimeLabel,
         )
 
         Spacer(Modifier.height(24.dp))
@@ -638,6 +643,7 @@ private fun LandscapePlayerContent(
     onHistory: () -> Unit,
     onOpenQueue: () -> Unit,
 ) {
+    val timeLabel by viewModel.timeLabel.collectAsStateWithLifecycle()
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -709,6 +715,9 @@ private fun LandscapePlayerContent(
                 onScrubFinished = onScrubFinished,
                 enabled = !header.isStarting,
                 chapters = chapters,
+                speed = state.speed,
+                timeLabel = timeLabel,
+                onTimeLabel = viewModel::setTimeLabel,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1205,6 +1214,9 @@ internal fun SeekBar(
     // Off while an item is starting: a drag then would seek the item the listener left.
     enabled: Boolean = true,
     chapters: List<Chapter> = emptyList(),
+    speed: Float = 1f,
+    timeLabel: TimeLabel = TimeLabel.REMAINING,
+    onTimeLabel: (TimeLabel) -> Unit = {},
 ) {
     Slider(
         value = scrubbing ?: positionSec.toFloat(),
@@ -1228,9 +1240,12 @@ internal fun SeekBar(
             formatClock(scrubbing?.toDouble() ?: positionSec),
             style = MaterialTheme.typography.labelMedium,
         )
-        Text(
-            "-${formatClock(durationSec - (scrubbing?.toDouble() ?: positionSec))}",
-            style = MaterialTheme.typography.labelMedium,
+        TimeLeftLabel(
+            remainingSec = durationSec - (scrubbing?.toDouble() ?: positionSec),
+            speed = speed,
+            chosen = timeLabel,
+            onChoose = onTimeLabel,
+            enabled = enabled,
         )
     }
 }
