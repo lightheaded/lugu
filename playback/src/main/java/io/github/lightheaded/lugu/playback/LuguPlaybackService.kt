@@ -411,6 +411,11 @@ class LuguPlaybackService : MediaLibraryService() {
             player = ChapterAwarePlayer(player, stateHolder) { currentSettings },
             onPlayRequested = {
                 diary.record(PlaybackEvent.PLAY_REQUESTED, playbackDetail())
+                // A press starts again now, so a retry in wait has nothing left to do. It
+                // also gets a full ladder: the attempts spent on the last failure are not
+                // this one's.
+                retryJob?.cancel()
+                retryAttempts = 0
                 pausedByRoute = null
                 networkStall = null
             },

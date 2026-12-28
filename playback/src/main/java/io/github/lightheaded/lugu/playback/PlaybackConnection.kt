@@ -481,7 +481,10 @@ class PlaybackConnection @Inject constructor(
             requests.abandon()
             it.pause()
         } else {
-            it.play()
+            // The press is the answer to the error on screen. If it fails again, the player
+            // says so again.
+            dismissError()
+            pressPlay(it)
         }
     }
 
