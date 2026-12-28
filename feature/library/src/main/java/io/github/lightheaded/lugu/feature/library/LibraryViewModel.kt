@@ -44,7 +44,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class LibraryRow(
     val item: LibraryItem,
@@ -287,7 +289,7 @@ class LibraryViewModel @Inject constructor(
         query.debounce { text -> if (text.isBlank()) 0L else TYPING_PAUSE_MS }
 
     /** `null` while there is no answer yet: no library is selected so far. */
-    private val items: Flow<List<LibraryItem>?> =
+    private val items: Flow<MirroredItems?> =
         combine(
             accountUpdates,
             settingsUpdates.map { it.selectedLibraryId }.distinctUntilChanged(),
@@ -296,13 +298,15 @@ class LibraryViewModel @Inject constructor(
             Triple(current, libraryId, text)
         }.flatMapLatest { (current, libraryId, text) ->
             when {
-                current == null -> flowOf<List<LibraryItem>?>(emptyList())
+                current == null -> flowOf<MirroredItems?>(MirroredItems(libraryId, emptyList()))
                 // The picker chooses a default once the libraries are mirrored.
-                libraryId == null -> flowOf<List<LibraryItem>?>(null)
+                libraryId == null -> flowOf<MirroredItems?>(null)
                 // Search stays on the full-text index: it matches metadata the grid does
                 // not render, which the in-memory substring pass could not.
                 text.isBlank() -> libraryRepository.observeItems(current, libraryId)
+                    .map { MirroredItems(libraryId, it) }
                 else -> libraryRepository.search(current, libraryId, text)
+                    .map { MirroredItems(libraryId, it) }
             }
         }
 
@@ -353,8 +357,11 @@ class LibraryViewModel @Inject constructor(
             )
         },
         extras,
-    ) { libs, itemList, shaping, extras ->
+    ) { libs, mirrored, shaping, extras ->
         val selected = shaping.selectedLibraryId
+        // The items follow the picker a moment later. Until they do, they are the library
+        // before's: its podcasts must not flash as a grid on the way to a book library.
+        val itemList = mirrored?.takeIf { it.libraryId == selected }?.items
         val isPodcastLibrary = libs.firstOrNull { it.id == selected }?.mediaType == MediaType.PODCAST
         // Book libraries and podcast libraries each keep their own choice. The book key can
         // still hold "Latest episode" from the time when one key served both, and a book
@@ -408,6 +415,9 @@ class LibraryViewModel @Inject constructor(
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
+
+    /** The items Room answered with, and the library it was asked about. */
+    private data class MirroredItems(val libraryId: String?, val items: List<LibraryItem>)
 
     private data class ProgressByItem(
         /** The one row each card shows; see [ItemProgress.byItem]. */
@@ -473,13 +483,21 @@ class LibraryViewModel @Inject constructor(
     internal val showsPodcastGrid: StateFlow<Boolean> = podcastGrid
 
     internal fun setShowsPodcastGrid(shown: Boolean) {
+        // The grid's selection has no bar over the episodes, so it ends with the grid.
+        if (!shown) clearSelection()
         podcastGrid.value = shown
     }
 
+    /** Picks a library. A podcast library opens on its episodes, the one in view included. */
     fun selectLibrary(libraryId: String) {
+        clearSelection()
         viewModelScope.launch {
             libraryPrefs.setSelectedLibraryId(libraryId)
             refresh()
+            // Only once the picker has moved. Before that, this would show the episodes of
+            // the library that is being left.
+            withTimeoutOrNull(PICKER_MOVE_MS) { state.first { it.selectedLibraryId == libraryId } }
+            podcastGrid.value = false
         }
     }
 
@@ -511,7 +529,11 @@ class LibraryViewModel @Inject constructor(
         if (library.mediaType != MediaType.PODCAST) return
         val what = library.name.ifBlank { "your podcasts" }
         var shown = false
+        val job = currentCoroutineContext().job
         libraryRepository.fillEpisodeDates(current, library.id) { done, total ->
+            // The repository catches a cancellation per podcast, so a replaced sync has to be
+            // stopped here. If it ran on, it would block the pass of the next library.
+            job.ensureActive()
             shown = true
             syncNote.value = SyncNote(
                 text = "Checking episode dates in $what — $done of $total",
@@ -848,6 +870,9 @@ internal fun collectionBatchLine(name: String?, plan: CollectionAddPlan, held: I
     val podcasts = if (skipped == 1) "1 podcast" else "$skipped podcasts"
     return "$added. Collections hold books only, so $podcasts stayed out"
 }
+
+/** The longest wait for the picker to move, which one write and one read make in a moment. */
+private const val PICKER_MOVE_MS = 1_000L
 
 /** Long enough to skip the keystrokes in a word, short enough to feel instant. */
 private const val TYPING_PAUSE_MS = 150L

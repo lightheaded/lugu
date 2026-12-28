@@ -48,7 +48,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import io.github.lightheaded.lugu.core.download.NewEpisodeIntent
 import io.github.lightheaded.lugu.core.model.formatClock
 import io.github.lightheaded.lugu.core.sync.PlayerSettings
-import io.github.lightheaded.lugu.feature.library.AllEpisodesScreen
 import io.github.lightheaded.lugu.feature.library.BrowseGroupScreen
 import io.github.lightheaded.lugu.feature.library.BrowseScreen
 import io.github.lightheaded.lugu.feature.library.CollectionScreen
@@ -367,9 +366,6 @@ internal object Routes {
     const val COLLECTIONS = "collections"
     const val COLLECTION = "collections/{collectionId}"
 
-    /** The episodes of every podcast in the library in view, in one list. */
-    const val ALL_EPISODES = "episodes"
-
     /** One search across books, podcasts, episodes, authors, narrators, series and collections. */
     const val SEARCH = "search"
 
@@ -685,7 +681,6 @@ private fun LuguApp(
                     onOpenQueue = { navController.navigateFromResumed(Routes.QUEUE) },
                     onBrowse = { kind -> navController.navigateFromResumed(Routes.browse(kind)) },
                     onOpenCollections = { navController.navigateFromResumed(Routes.COLLECTIONS) },
-                    onOpenEpisodes = { navController.navigateFromResumed(Routes.ALL_EPISODES) },
                     // Only a play button comes here. A tap on a card opens its page.
                     onPlay = { itemId, episodeId ->
                         playerViewModel.play(itemId, episodeId)
@@ -701,7 +696,6 @@ private fun LuguApp(
                     },
                     // The shell's host, drawn by Home so that it sits above the tab bar.
                     snackbarHost = { SnackbarHost(shellSnackbarHostState) },
-                    onOpenPlayer = { navController.openPlayer() },
                 )
             }
 
@@ -807,20 +801,6 @@ private fun LuguApp(
                     },
                     onOpenGroup = { kind, name -> navController.navigateFromResumed(Routes.browseGroup(kind, name)) },
                     onOpenCollection = { navController.navigateFromResumed(Routes.collection(it)) },
-                )
-            }
-
-            composable(Routes.ALL_EPISODES) {
-                val playerViewModel: PlayerViewModel = hiltViewModel()
-                AllEpisodesScreen(
-                    onBack = { navController.popBackStack() },
-                    onPlay = { itemId, episodeId ->
-                        playerViewModel.play(itemId, episodeId)
-                        navController.openPlayer()
-                    },
-                    onOpenEpisode = { itemId, episodeId ->
-                        navController.navigateFromResumed(Routes.episode(itemId, episodeId))
-                    },
                 )
             }
 

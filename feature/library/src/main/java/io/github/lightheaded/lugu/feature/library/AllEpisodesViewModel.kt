@@ -1,5 +1,6 @@
 package io.github.lightheaded.lugu.feature.library
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,19 +22,25 @@ import io.github.lightheaded.lugu.core.ui.Status
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** One episode in the list that spans podcasts, and the podcast it belongs to. */
@@ -59,8 +66,8 @@ data class AllEpisodesRow(
 }
 
 data class AllEpisodesUiState(
-    /** The library in view, so the bar can say whose episodes these are. */
-    val libraryName: String = "",
+    /** The library these rows belong to. See [forLibrary]. */
+    val libraryId: String? = null,
     /** Episodes after the search, the filter and the sort — exactly what the screen draws. */
     val episodes: List<AllEpisodesRow> = emptyList(),
     /** How many episodes the mirror holds for this library, before the search and filter. */
@@ -68,22 +75,90 @@ data class AllEpisodesUiState(
     val query: String = "",
     val sort: EpisodeSort = EpisodeSort.NEWEST,
     val filter: ListFilter = ListFilter.ALL,
+    /** What the episode fetch does, or why it failed. The library sync has its own line. */
     val status: Status? = null,
+    /** A fetch runs, or the first one for this library has not ended yet. */
+    val isFetching: Boolean = false,
+    /** The last fetch left podcasts out, so the list is known to be incomplete. */
+    val fetchFailed: Boolean = false,
+    val selectionActive: Boolean = false,
+    /** The [AllEpisodesRow.key] of each picked row that is on screen. */
+    val selectedKeys: Set<String> = emptySet(),
     /** False only until the first emission, so an empty list does not flash "nothing here". */
     val loaded: Boolean = false,
-)
+) {
+    val selected: List<AllEpisodesRow> get() = episodes.filter { it.key in selectedKeys }
+}
 
 /**
- * The episodes of every podcast in the library in view, in one list.
+ * This state, if it is about the library on screen, and an unanswered one if it is not.
+ *
+ * The picker moves at once and the rows follow from Room, so for a moment the newest state
+ * still holds the episodes of the library before. They must not show under the new chip.
+ * The sort and the filter stay, because every podcast library shares them.
+ */
+internal fun AllEpisodesUiState.forLibrary(shownLibraryId: String?): AllEpisodesUiState =
+    if (libraryId == shownLibraryId) {
+        this
+    } else {
+        AllEpisodesUiState(libraryId = shownLibraryId, query = query, sort = sort, filter = filter)
+    }
+
+/**
+ * A selection, and the library it was made in.
+ *
+ * The view model lives as long as Home does, so a selection can outlive the list it was
+ * made on. Picked rows of a library that is no longer on screen must never be acted on, and
+ * must not come back with the library either.
+ */
+internal data class EpisodeSelection(
+    val libraryId: String? = null,
+    val picked: Selection = Selection(),
+) {
+    /** The selection as [shownLibraryId] sees it: its own, or none. */
+    fun inLibrary(shownLibraryId: String?): Selection =
+        if (libraryId == shownLibraryId) picked else Selection()
+
+    fun toggle(shownLibraryId: String?, key: String): EpisodeSelection =
+        EpisodeSelection(shownLibraryId, inLibrary(shownLibraryId).toggle(key))
+
+    /** Drops the selection for good when the library changes. */
+    fun movedTo(shownLibraryId: String?): EpisodeSelection =
+        if (libraryId == shownLibraryId) this else EpisodeSelection(shownLibraryId)
+}
+
+/** What decides the top row of the list: whose episodes, in which order, and the first one. */
+internal data class EpisodeListHead(val libraryId: String?, val sort: EpisodeSort, val firstKey: String?)
+
+/**
+ * Whether the list goes to its top for [now].
+ *
+ * A new sort or another library makes the old place a random one. In the same list, a new
+ * first row matters only to somebody [atTop]: the list keeps the row it showed first, so
+ * without this a new episode arrives above the edge of the screen and nobody sees it. A
+ * reader further down keeps the place.
+ */
+internal fun goesToTop(before: EpisodeListHead?, now: EpisodeListHead, atTop: Boolean): Boolean = when {
+    before == null || before == now -> false
+    before.libraryId != now.libraryId || before.sort != now.sort -> true
+    else -> atTop
+}
+
+/**
+ * The episodes of every podcast in the library in view, in one list: what the Library tab
+ * shows for a podcast library.
  *
  * The same sort and filter as one podcast's page, applied across all of them, so "newest
  * first" here answers "what came out lately, from anything I follow".
  *
  * The mirror holds the episodes only of the podcasts that somebody opened, or that the
- * latest-episode sort fetched. So the screen fetches the rest when it opens, with the same
- * pass that sort uses. The pass skips every podcast whose episode count already matches
- * the server's, so after the first time it costs a request only per podcast that gained
- * episodes.
+ * latest-episode sort fetched. So [fetchWhileShown] fetches the rest while the list is on
+ * screen, with the same pass that sort uses. The pass skips every podcast whose episode
+ * count already matches the server's, so after the first time it costs a request only per
+ * podcast that gained episodes.
+ *
+ * This lives as long as Home does and not as long as the list. So the rows are built only
+ * while somebody collects [state], and nothing here assumes that the library stays the same.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -94,7 +169,7 @@ class AllEpisodesViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     private val queueRepository: QueueRepository,
     private val libraryPrefs: LibraryPrefs,
-    playbackPrefs: PlaybackPrefs,
+    private val playbackPrefs: PlaybackPrefs,
 ) : ViewModel() {
 
     // Not persisted, unlike the sort and the filter: a search is a question about right now.
@@ -106,8 +181,21 @@ class AllEpisodesViewModel @Inject constructor(
      */
     internal val queryText: StateFlow<String> = query
 
-    /** Progress of the fetch, and its failures: a state, so it is the strip's. */
-    private val status = MutableStateFlow<Status?>(null)
+    private val fetch = MutableStateFlow(EpisodeFetch())
+
+    /** Counts the library syncs that ended, each of which is a reason to look again. */
+    private val librarySyncs = MutableStateFlow(0)
+
+    private val selection = MutableStateFlow(EpisodeSelection())
+
+    /**
+     * Where the list is scrolled to. Held here because the tab that is not in front leaves
+     * composition, and would take a state of its own with it.
+     */
+    internal val listState = LazyListState()
+
+    /** The head of the list as last drawn. Beside [listState], because it is about it. */
+    internal var shownHead: EpisodeListHead? = null
 
     private val note = MutableStateFlow<String?>(null)
 
@@ -125,32 +213,23 @@ class AllEpisodesViewModel @Inject constructor(
     /** The last change that can be taken back, while it still can. */
     internal val undo: StateFlow<RowUndo?> = undos.current
 
-    internal val noticeMillis: StateFlow<Long> = noticeMillisOf(playbackPrefs)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 10_000L)
-
-    private val account: StateFlow<ActiveAccount?> =
-        authRepository.observeAccount().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val account: Flow<ActiveAccount?> = authRepository.observeAccount().distinctUntilChanged()
 
     /**
-     * The podcast library this list is for: the one the picker is on, if it holds podcasts.
+     * The podcast library that the picker is on, or null while it is on anything else.
      *
-     * Otherwise the first podcast library. The link that opens this screen shows only in a
-     * podcast library, so the fallback matters only if the picker moves while this is open.
+     * No fallback to another podcast library: the list would then show episodes that do not
+     * belong to the chip above it, and would fetch for a library nobody looks at.
      */
-    // Read from the repository, not from [account]: that one starts as null before the
-    // real answer, and a null there would count as "loaded, and empty".
     private val library: Flow<Library?> = combine(
-        authRepository.observeAccount().flatMapLatest { current ->
+        account.flatMapLatest { current ->
             if (current == null) flowOf(emptyList()) else libraryRepository.observeLibraries(current)
         },
         libraryPrefs.settings.map { it.selectedLibraryId }.distinctUntilChanged(),
-    ) { libraries, selected ->
-        val podcasts = libraries.filter { it.mediaType == MediaType.PODCAST }
-        podcasts.firstOrNull { it.id == selected } ?: podcasts.firstOrNull()
-    }.distinctUntilChanged()
+    ) { libraries, selected -> podcastLibraryOf(libraries, selected) }.distinctUntilChanged()
 
     private val rows: Flow<Pair<Library?, List<AllEpisodesRow>>> =
-        combine(authRepository.observeAccount(), library) { current, lib -> current to lib }
+        combine(account, library) { current, lib -> current to lib }
             .flatMapLatest { (current, lib) ->
                 if (current == null || lib == null) {
                     flowOf(lib to emptyList())
@@ -177,8 +256,9 @@ class AllEpisodesViewModel @Inject constructor(
         rows,
         query,
         libraryPrefs.settings,
-        status,
-    ) { mirrored, search, settings, line ->
+        fetch,
+        selection,
+    ) { mirrored, search, settings, fetching, picked ->
         val (lib, all) = mirrored
         val visible = ListControls.sortEpisodes(
             all.filter {
@@ -187,14 +267,19 @@ class AllEpisodesViewModel @Inject constructor(
             },
             settings.allEpisodesSort,
         ) { it.facts }
+        val onScreen = picked.inLibrary(lib?.id).retaining(visible.map { it.key })
         AllEpisodesUiState(
-            libraryName = lib?.name.orEmpty(),
+            libraryId = lib?.id,
             episodes = visible,
             episodeCount = all.size,
             query = search,
             sort = settings.allEpisodesSort,
             filter = settings.allEpisodesFilter,
-            status = line,
+            status = fetching.problem?.let { Status.Problem(it) } ?: fetching.working,
+            isFetching = fetching.working != null || (lib != null && fetching.endedFor != lib.id),
+            fetchFailed = lib != null && fetching.endedFor == lib.id && !fetching.complete,
+            selectionActive = onScreen.active,
+            selectedKeys = onScreen.ids,
             loaded = true,
         )
     }
@@ -205,28 +290,84 @@ class AllEpisodesViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val current = account.filterNotNull().first()
-            val lib = library.filterNotNull().first()
-            fetchMissingEpisodes(current, lib)
+            library.map { it?.id }.distinctUntilChanged().collect { id -> selection.update { it.movedTo(id) } }
+        }
+        // The time of an Undo runs here and not in the screen. The tab can leave the screen
+        // with an Undo on offer, and its files must still go when the time is up.
+        viewModelScope.launch {
+            undos.current.collectLatest { pending ->
+                if (pending == null) return@collectLatest
+                delay(noticeMillisOf(playbackPrefs).first())
+                undos.dismiss(pending)
+            }
         }
     }
+
+    /**
+     * Keeps the episodes of the library in view complete, for as long as the caller runs it.
+     *
+     * The list calls it while it is on screen. So nothing is fetched while a book library or
+     * the podcast grid shows, and another library stops the pass of the one before.
+     *
+     * One pass runs when the list appears, one when a sync brings another episode count for a
+     * podcast, and one when a sync ends, because a pass can fail while the counts stay the
+     * same. Changes that arrive during a pass wait for its end and then cost one more pass. To
+     * stop the pass for each of them would start it again and again while the first sync runs.
+     */
+    internal suspend fun fetchWhileShown() {
+        combine(account, library) { current, lib -> current to lib }.collectLatest { (current, lib) ->
+            if (current == null || lib == null) return@collectLatest
+            val counts = libraryRepository.observeItems(current, lib.id)
+                .map { podcasts -> podcasts.associate { it.id to it.numEpisodes } }
+                .distinctUntilChanged()
+                .flowOn(Dispatchers.Default)
+            combine(counts, librarySyncs) { _, _ -> }
+                .conflate()
+                .collect { fetchMissingEpisodes(current, lib) }
+        }
+    }
+
+    /** A library sync has ended. See [fetchWhileShown]. */
+    internal fun onLibrarySynced() = librarySyncs.update { it + 1 }
 
     /**
      * Fetches the episodes of each podcast that the mirror holds only in part.
      *
      * The list shows what the mirror holds at once and grows as the pass goes. A failure
-     * leaves the rows that came in, and says that some are missing.
+     * leaves the rows that came in, and says that some are missing. It is not tried again by
+     * itself: the next pull, sync or visit to the list does that.
      */
     private suspend fun fetchMissingEpisodes(current: ActiveAccount, lib: Library) {
-        var shown = false
-        libraryRepository.fillEpisodeDates(current, lib.id) { done, total ->
-            shown = true
-            status.value = Status.Working("Fetching episodes — $done of $total", done.toFloat() / total)
-        }.onFailure {
-            status.value = Status.Problem(syncFailureText(it, "Could not fetch all the episodes"))
-            return
+        // A library that was complete stays so meanwhile, and does not flash "Fetching".
+        fetch.update { it.copy(problem = null, endedFor = it.endedFor.takeIf { _ -> it.complete }) }
+        try {
+            // Zero is "nothing is missing" and also "another pass runs". That one can be the
+            // search screen's, which ends when the screen closes and leaves the rest undone.
+            // A second look costs one query on the phone when nothing is missing.
+            var fetched = runPass(current, lib)
+            if (fetched == 0) {
+                delay(SECOND_LOOK_MS)
+                fetched = runPass(current, lib)
+            }
+            currentCoroutineContext().ensureActive()
+            fetch.update { it.copy(endedFor = lib.id, complete = fetched != null) }
+        } finally {
+            fetch.update { it.copy(working = null) }
         }
-        if (shown) status.value = null
+    }
+
+    /** How many podcasts one pass fetched, or null when it failed for any of them. */
+    private suspend fun runPass(current: ActiveAccount, lib: Library): Int? {
+        val job = currentCoroutineContext().job
+        return libraryRepository.fillEpisodeDates(current, lib.id) { done, total ->
+            // A stopped pass must not report progress for a library that is no longer shown.
+            job.ensureActive()
+            val line = Status.Working("Fetching episodes — $done of $total", done.toFloat() / total)
+            fetch.update { it.copy(working = line) }
+        }.onFailure { failure ->
+            job.ensureActive()
+            fetch.update { it.copy(problem = syncFailureText(failure, "Could not fetch all the episodes")) }
+        }.getOrNull()
     }
 
     fun setQuery(value: String) {
@@ -246,8 +387,8 @@ class AllEpisodesViewModel @Inject constructor(
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             downloadRepository.download(current, row.itemId, row.episodeId)
-                .onSuccess { outcome -> queuedNote(outcome)?.let { status.value = Status.Note(it) } }
-                .onFailure { status.value = Status.Problem(actionFailureText(it, "Could not start the download")) }
+                .onSuccess { outcome -> queuedNote(outcome)?.let { note.value = it } }
+                .onFailure { note.value = actionFailureText(it, "Could not start the download") }
         }
     }
 
@@ -283,8 +424,73 @@ class AllEpisodesViewModel @Inject constructor(
         }
     }
 
+    fun toggleSelection(row: AllEpisodesRow) {
+        // The library the row is drawn for, which the selection then belongs to.
+        val shown = state.value.libraryId
+        selection.update { it.toggle(shown, row.key) }
+    }
+
+    fun selectAllVisible() {
+        val shown = state.value
+        selection.value = EpisodeSelection(shown.libraryId, Selection().selectAll(shown.episodes.map { it.key }))
+    }
+
+    fun clearSelection() {
+        selection.update { it.copy(picked = it.picked.cleared()) }
+    }
+
+    /** One direction for the whole selection, as on the podcast page, and one Undo for it. */
+    fun setSelectedFinished(isFinished: Boolean) = onSelected { current, chosen ->
+        undos.setFinished(
+            current,
+            chosen.map { EpisodeToMark(it.itemId, it.episodeId, it.row.episode.durationSec) },
+            isFinished,
+        )
+    }
+
+    /** Only the first refusal is reported: once the cap is reached, the rest give the same one. */
+    fun downloadSelected() = onSelected { current, chosen ->
+        var refusal: String? = null
+        var waiting: String? = null
+        chosen.forEach { row ->
+            downloadRepository.download(current, row.itemId, row.episodeId)
+                .onSuccess { outcome -> waiting = waiting ?: queuedNote(outcome) }
+                .onFailure { refusal = refusal ?: actionFailureText(it, "Could not start the download") }
+        }
+        note.value = refusal ?: waiting ?: "Downloading ${countOf(chosen.size)}"
+    }
+
+    fun removeSelectedDownloads() = onSelected { current, chosen ->
+        undos.removeDownloads(current, chosen.map { it.row })
+    }
+
+    fun addSelectedToQueue() = onSelected { current, chosen ->
+        chosen.forEach { queueRepository.addLast(current, it.itemId, it.episodeId) }
+        note.value = "Added ${countOf(chosen.size)} to the queue"
+    }
+
+    /** Added back to front, because each one goes to the head of the queue. */
+    fun playSelectedNext() = onSelected { current, chosen ->
+        chosen.reversed().forEach { queueRepository.addNext(current, it.itemId, it.episodeId) }
+        note.value = "Playing ${countOf(chosen.size)} next"
+    }
+
+    /** Runs [act] on the picked rows that are on screen, then leaves the selection. */
+    private fun onSelected(act: suspend (ActiveAccount, List<AllEpisodesRow>) -> Unit) {
+        val chosen = state.value.selected
+        if (chosen.isEmpty()) return
+        viewModelScope.launch {
+            val current = authRepository.account() ?: return@launch
+            act(current, chosen)
+            clearSelection()
+        }
+    }
+
+    private fun countOf(count: Int): String = if (count == 1) "1 episode" else "$count episodes"
+
     internal fun undo(shown: RowUndo) = undos.undo(shown)
 
+    /** The listener closed the notice before its time was up. */
     internal fun dismissUndo(shown: RowUndo) = undos.dismiss(shown)
 
     /** Starting an episode here settles a finished-mark undo for it. */
@@ -299,6 +505,25 @@ class AllEpisodesViewModel @Inject constructor(
     }
 
     fun dismissStatus() {
-        status.value = null
+        fetch.update { it.copy(problem = null) }
+    }
+
+    private companion object {
+        /** Long enough for a pass that was stopped to let go. */
+        const val SECOND_LOOK_MS = 1_000L
     }
 }
+
+/** What the episode fetch does, in the words the status strip needs. */
+private data class EpisodeFetch(
+    val working: Status.Working? = null,
+    val problem: String? = null,
+    /** The library whose last pass ran to its end. */
+    val endedFor: String? = null,
+    /** Whether that pass got every podcast. Only then can "no episodes" be believed. */
+    val complete: Boolean = false,
+)
+
+/** The selected library if it holds podcasts, and null for a book library or no choice yet. */
+internal fun podcastLibraryOf(libraries: List<Library>, selectedId: String?): Library? =
+    libraries.firstOrNull { it.id == selectedId && it.mediaType == MediaType.PODCAST }

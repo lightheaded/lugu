@@ -128,7 +128,6 @@ fun HomeScreen(
     onOpenQueue: () -> Unit,
     onBrowse: (kind: String) -> Unit,
     onOpenCollections: () -> Unit,
-    onOpenEpisodes: () -> Unit,
     onPlay: (itemId: String, episodeId: String?) -> Unit,
     /**
      * The bottom of the screen, drawn by the shell around the tab bar this screen hands in.
@@ -151,11 +150,6 @@ fun HomeScreen(
      * the tab bar and the mini player instead of under them.
      */
     snackbarHost: @Composable () -> Unit = {},
-    /**
-     * Not used. A tap on a card opens its page, also for the thing that is loaded, and the
-     * mini player is the way to the player.
-     */
-    onOpenPlayer: () -> Unit = {},
 ) {
     // The Library tab's view model is resolved here as well as inside LibraryScreen, and is
     // the same instance: both resolve against the destination that hosts them. The shell
@@ -267,7 +261,6 @@ fun HomeScreen(
                 onOpenItem = onOpenItem,
                 onBrowse = onBrowse,
                 onOpenCollections = onOpenCollections,
-                onOpenEpisodes = onOpenEpisodes,
                 onOpenEpisode = onOpenEpisode,
                 onPlay = { itemId, episodeId -> onPlay(itemId, episodeId) },
                 modifier = Modifier.fillMaxSize().padding(padding),

@@ -59,8 +59,34 @@ import io.github.lightheaded.lugu.core.ui.StatusStrip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** What the Library tab shows under its chips. */
+internal enum class LibraryTabView {
+    /** The picker's library is not known yet, so neither list may be drawn. */
+    UNDECIDED,
+    GRID,
+    EPISODES,
+}
+
 /**
- * Everything in one library, as a grid.
+ * A podcast library opens on its episodes, and shows its podcasts as a grid on request. A
+ * book library is always a grid.
+ *
+ * Undecided is the frame before the libraries are read, and the first sync of an account.
+ * Without it, a podcast library would flash the grid's controls before its episodes. An
+ * account that is known to have no library is a grid, which then says that it is empty.
+ */
+internal fun libraryTabView(state: LibraryUiState, showsPodcastGrid: Boolean): LibraryTabView = when {
+    state.isPodcastLibrary -> if (showsPodcastGrid) LibraryTabView.GRID else LibraryTabView.EPISODES
+    state.libraries.any { it.id == state.selectedLibraryId } -> LibraryTabView.GRID
+    state.loaded && state.libraries.isEmpty() -> LibraryTabView.GRID
+    else -> LibraryTabView.UNDECIDED
+}
+
+/**
+ * Everything in one library: a grid of books, or the episodes of a podcast library.
+ *
+ * A podcast library shows [EpisodesContent] in place of the grid, newest first. Its podcasts
+ * stay one tap away, as the same grid, behind the first browse link.
  *
  * The Library tab of [HomeScreen], and only that: the computed shelves that used to sit
  * above this grid now live on the Home tab. This screen answers "show me everything",
@@ -80,7 +106,6 @@ fun LibraryScreen(
     onOpenItem: (String) -> Unit,
     onBrowse: (kind: String) -> Unit,
     onOpenCollections: () -> Unit,
-    onOpenEpisodes: () -> Unit,
     onOpenEpisode: (itemId: String, episodeId: String) -> Unit,
     onPlay: (itemId: String, episodeId: String) -> Unit,
     modifier: Modifier = Modifier,
@@ -94,9 +119,13 @@ fun LibraryScreen(
     // fed from it would lose keys typed while a sort runs.
     val queryText by viewModel.queryText.collectAsStateWithLifecycle()
 
+    val showsPodcastGrid by viewModel.showsPodcastGrid.collectAsStateWithLifecycle()
+    val view = libraryTabView(state, showsPodcastGrid)
+
     // Getting out of selection mode is the commonest thing to want, and back is where
-    // people reach for it first — before they find the cross on the bar.
-    BackHandler(enabled = state.selectionActive) { viewModel.clearSelection() }
+    // people reach for it first — before they find the cross on the bar. The episodes have a
+    // selection and a back handler of their own.
+    BackHandler(enabled = state.selectionActive && view == LibraryTabView.GRID) { viewModel.clearSelection() }
 
     // A batch action changes nothing on screen, so it says what it did and then stops
     // saying it. A note that stays until the next one reads as a state the screen is in.
@@ -132,9 +161,26 @@ fun LibraryScreen(
         onOpenItem = onOpenItem,
         onBrowse = onBrowse,
         onOpenCollections = onOpenCollections,
-        onOpenEpisodes = onOpenEpisodes,
+        onOpenEpisodes = { viewModel.setShowsPodcastGrid(false) },
         modifier = modifier,
         gridState = gridState,
+        view = view,
+        onOpenPodcasts = { viewModel.setShowsPodcastGrid(true) },
+        episodes = { browseLinks ->
+            EpisodesContent(
+                library = EpisodesLibrary(
+                    id = state.selectedLibraryId,
+                    status = state.statusLine(),
+                    isSyncing = state.isSyncing,
+                    isPulling = state.isPulling,
+                ),
+                onPullToRefresh = viewModel::pullToRefresh,
+                onDismissLibraryStatus = viewModel::dismissStatus,
+                onOpenEpisode = onOpenEpisode,
+                onPlay = onPlay,
+                browseLinks = browseLinks,
+            )
+        },
     )
 }
 
@@ -200,9 +246,18 @@ internal fun LibraryContent(
     onOpenItem: (String) -> Unit,
     onBrowse: (kind: String) -> Unit,
     onOpenCollections: () -> Unit,
+    /** From the podcast grid back to the episodes. */
     onOpenEpisodes: () -> Unit,
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
+    view: LibraryTabView = libraryTabView(state, showsPodcastGrid = true),
+    /** From the episodes to the podcast grid. */
+    onOpenPodcasts: () -> Unit = {},
+    /**
+     * The episode list, drawn below the chips in place of all the rest. It gets the browse
+     * links, because its own selection bar has to replace them.
+     */
+    episodes: @Composable (browseLinks: @Composable () -> Unit) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
 
@@ -247,21 +302,23 @@ internal fun LibraryContent(
         if (before != null && before != sortId) gridState.scrollToItem(0)
     }
 
-    Column(modifier = modifier) {
-        if (state.libraries.size > 1) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(state.libraries, key = { it.id }) { library ->
-                    FilterChip(
-                        selected = library.id == state.selectedLibraryId,
-                        onClick = { controls.onSelectLibrary(library.id) },
-                        label = { Text(library.name) },
-                    )
-                }
+    if (view == LibraryTabView.EPISODES) {
+        Column(modifier = modifier) {
+            LibraryChips(state, controls.onSelectLibrary)
+            episodes {
+                BrowseLinks(
+                    onBrowse = onBrowse,
+                    onOpenCollections = onOpenCollections,
+                    switchLabel = "Podcasts",
+                    onSwitch = onOpenPodcasts,
+                )
             }
         }
+        return
+    }
+
+    Column(modifier = modifier) {
+        LibraryChips(state, controls.onSelectLibrary)
 
         if (state.selectionActive) {
             LibrarySelectionBar(
@@ -278,10 +335,12 @@ internal fun LibraryContent(
                 onBrowse = onBrowse,
                 onOpenCollections = onOpenCollections,
                 // Only a podcast library has episodes to list.
-                onOpenEpisodes = onOpenEpisodes.takeIf { state.isPodcastLibrary },
+                switchLabel = "Episodes".takeIf { state.isPodcastLibrary },
+                onSwitch = onOpenEpisodes,
             )
 
-            ListControlsBar(
+            // While undecided, these could be the wrong controls: the episodes have their own.
+            if (view == LibraryTabView.GRID) ListControlsBar(
                 query = queryText,
                 onQueryChange = controls.onQueryChange,
                 // One word, because this box is the only child of its row that carries a
@@ -334,7 +393,10 @@ internal fun LibraryContent(
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                if (state.items.isEmpty()) {
+                if (view == LibraryTabView.UNDECIDED) {
+                    // Nothing but the strip below, which says what the first sync does.
+                    LibraryEmptyState(LibraryEmptyContent(""), Modifier.fillMaxSize())
+                } else if (state.items.isEmpty()) {
                     // Before Room answers, empty means unknown. Saying "nothing here" then
                     // would be a false claim for the frame before the books appear.
                     if (state.loaded) {
@@ -419,8 +481,26 @@ internal fun LibraryContent(
     }
 }
 
+/** The library picker, drawn only when there is something to pick. */
+@Composable
+private fun LibraryChips(state: LibraryUiState, onSelectLibrary: (String) -> Unit) {
+    if (state.libraries.size <= 1) return
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(state.libraries, key = { it.id }) { library ->
+            FilterChip(
+                selected = library.id == state.selectedLibraryId,
+                onClick = { onSelectLibrary(library.id) },
+                label = { Text(library.name) },
+            )
+        }
+    }
+}
+
 /** What the empty state says, and what pressing its one button does about it. */
-private data class LibraryEmptyContent(
+internal data class LibraryEmptyContent(
     val line: String,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
@@ -460,14 +540,15 @@ private fun libraryEmptyContent(
 }
 
 /**
- * The quiet text that stands in for the grid while it has nothing to show.
+ * The quiet text that stands in for the grid, or the episode list, while it has nothing to
+ * show.
  *
- * Lives where the grid lives, inside the same [Box] the grid and the [StatusStrip] share,
+ * Lives where the list lives, inside the same [Box] the list and the [StatusStrip] share,
  * so it moves nothing above it and covers no fixed control — see the Compose overlay rule
  * in `CLAUDE.md`.
  */
 @Composable
-private fun LibraryEmptyState(content: LibraryEmptyContent, modifier: Modifier = Modifier) {
+internal fun LibraryEmptyState(content: LibraryEmptyContent, modifier: Modifier = Modifier) {
     // Scrollable, though it never needs to scroll: the pull-to-refresh gesture reaches the
     // box around it only through a scrolling child. The minimum height keeps the text in
     // the middle of the space.
@@ -514,14 +595,16 @@ private fun LibraryEmptyState(content: LibraryEmptyContent, modifier: Modifier =
  * a person decided. That difference matters to how the list was built and not at all to
  * somebody looking for a way in.
  *
- * A podcast library also offers Episodes, first: the episodes of every podcast in one list.
- * Five links do not fit across a narrow phone, so the row scrolls sideways.
+ * In a podcast library the first link switches between the episodes and the podcasts, and
+ * names the one that is not on screen ([switchLabel], null in a book library). Five links do
+ * not fit across a narrow phone, so the row scrolls sideways.
  */
 @Composable
 private fun BrowseLinks(
     onBrowse: (kind: String) -> Unit,
     onOpenCollections: () -> Unit,
-    onOpenEpisodes: (() -> Unit)?,
+    switchLabel: String?,
+    onSwitch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -532,9 +615,9 @@ private fun BrowseLinks(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onOpenEpisodes != null) {
-            TextButton(onClick = onOpenEpisodes) {
-                Text("Episodes", style = MaterialTheme.typography.labelLarge)
+        if (switchLabel != null) {
+            TextButton(onClick = onSwitch) {
+                Text(switchLabel, style = MaterialTheme.typography.labelLarge)
             }
         }
         BrowseKind.entries.forEach { kind ->

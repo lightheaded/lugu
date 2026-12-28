@@ -51,39 +51,98 @@ data class EpisodeUiState(
 )
 
 /**
- * A change to one episode that has happened and can still be taken back.
+ * A change to one episode, or to a selection, that has happened and can still be taken back.
  *
- * [Download] with a [Download.deferred] row is a completed download marked for deletion:
- * nothing has left disk, so undo is an exact restore. With no row it was a download still
- * running, which is cancelled at once, and undo asks for it again.
+ * [Download] holds the downloads that were taken away. See [RemovedDownload].
  *
  * [Progress] keeps the progress from before a finished mark, so undo puts the position
- * back too, not only the flag. [Progress.after] is the row's `lastUpdateMs` right after the
- * mark: undo applies only while nothing newer (playback, a sync) has written the row.
+ * back too, not only the flag. See [ProgressChange].
  */
 internal sealed class RowUndo(val text: String) {
     class Download(
         val account: ActiveAccount,
-        val itemId: String,
-        val episodeId: String,
-        val deferred: DownloadEntity?,
+        val removed: List<RemovedDownload>,
         text: String,
     ) : RowUndo(text)
 
     class Progress(
-        val itemId: String,
-        val episodeId: String,
-        val before: MediaProgress?,
-        val after: Long?,
+        val changes: List<ProgressChange>,
+        val isFinished: Boolean,
         text: String,
-    ) : RowUndo(text)
+    ) : RowUndo(text) {
+        /**
+         * This offer without the episode that now plays, or null when nothing is left of it.
+         * The text counts again, because it names how many episodes an Undo puts back. A null
+         * [episodeId] means every episode of the item.
+         */
+        fun without(itemId: String, episodeId: String?): Progress? {
+            val left = changes.filterNot { it.itemId == itemId && (episodeId == null || it.episodeId == episodeId) }
+            return when (left.size) {
+                0 -> null
+                changes.size -> this
+                else -> Progress(left, isFinished, markedEpisodesLine(left.size, isFinished))
+            }
+        }
+    }
 }
+
+/** The receipt for a finished mark on a selection. */
+internal fun markedEpisodesLine(count: Int, isFinished: Boolean): String {
+    val episodes = if (count == 1) "1 episode" else "$count episodes"
+    return "Marked $episodes as ${if (isFinished) "finished" else "not finished"}"
+}
+
+/**
+ * The marked rows to delete for good when [next] takes the place of [older], or when [older]
+ * just ends and [next] is null.
+ *
+ * Not the ones that [next] holds too (cancelled, asked for again, cancelled again): there is
+ * one row for both, and to delete it would leave the newer Undo with nothing to restore.
+ */
+internal fun rowsToSettle(older: RowUndo, next: RowUndo?): List<DownloadEntity> {
+    if (older !is RowUndo.Download) return emptyList()
+    val kept = (next as? RowUndo.Download)
+        ?.takeIf {
+            it.account.serverId == older.account.serverId && it.account.userId == older.account.userId
+        }
+        ?.removed.orEmpty()
+        .map { it.itemId to it.episodeId }
+        .toSet()
+    return older.removed.filterNot { (it.itemId to it.episodeId) in kept }.mapNotNull { it.deferred }
+}
+
+/**
+ * One download that was taken away.
+ *
+ * With a [deferred] row it is only marked for deletion: nothing has left disk, so undo is an
+ * exact restore. With no row it was cancelled at once, and undo asks for it again.
+ */
+internal data class RemovedDownload(
+    val itemId: String,
+    val episodeId: String,
+    val deferred: DownloadEntity?,
+)
+
+/**
+ * One episode's progress from [before] a finished mark. [after] is the row's `lastUpdateMs`
+ * right after the mark: undo applies only while nothing newer (playback, a sync) has written
+ * the row.
+ */
+internal data class ProgressChange(
+    val itemId: String,
+    val episodeId: String,
+    val before: MediaProgress?,
+    val after: Long?,
+)
+
+/** One episode that a finished mark is about, with the length to use when nothing is stored. */
+internal data class EpisodeToMark(val itemId: String, val episodeId: String, val durationSec: Double)
 
 /**
  * The undo offer for a screen of episode rows: one change at a time, as on the podcast page.
  *
- * Shared by the episode page and the episodes view, so both keep the same promise. A newer
- * change settles the older one first, as a timeout would.
+ * Shared by the episode page and the Library tab's episode list, so both keep the same
+ * promise. A newer change settles the older one first, as a timeout would.
  */
 internal class RowUndos(
     private val scope: CoroutineScope,
@@ -105,16 +164,42 @@ internal class RowUndos(
         download: DownloadStatus?,
     ) {
         if (download == null) return
-        if (download.isComplete) {
+        val removed = if (download.isComplete) {
             val row = downloadRepository.deferDelete(account, itemId, episodeId) ?: return
-            offer(RowUndo.Download(account, itemId, episodeId, row, "Download removed"))
+            RemovedDownload(itemId, episodeId, row)
         } else {
-            // Only marked, as a delete is: Undo puts it back in its place in the queue, and it
-            // continues from the bytes it has.
-            val row = downloadRepository.deferCancel(account, itemId, episodeId)
-            if (row == null) downloadRepository.remove(account, itemId, episodeId)
-            offer(RowUndo.Download(account, itemId, episodeId, row, "Download cancelled"))
+            cancel(account, itemId, episodeId)
         }
+        val text = if (download.isComplete) "Download removed" else "Download cancelled"
+        offer(RowUndo.Download(account, listOf(removed), text))
+    }
+
+    /** The batch form: every download that [rows] hold, behind one Undo. */
+    suspend fun removeDownloads(account: ActiveAccount, rows: List<EpisodeRow>) {
+        val removed = rows.mapNotNull { row ->
+            val download = row.download ?: return@mapNotNull null
+            val itemId = row.episode.libraryItemId
+            val episodeId = row.episode.id
+            if (download.isComplete) {
+                // Null when the row went away since it was drawn: nothing is left to remove.
+                downloadRepository.deferDelete(account, itemId, episodeId)
+                    ?.let { RemovedDownload(itemId, episodeId, it) }
+            } else {
+                cancel(account, itemId, episodeId)
+            }
+        }
+        if (removed.isEmpty()) return
+        offer(RowUndo.Download(account, removed, removedDownloadsLine(removed.size)))
+    }
+
+    /**
+     * Only marked, as a delete is: Undo puts it back in its place in the queue, and it
+     * continues from the bytes it has.
+     */
+    private suspend fun cancel(account: ActiveAccount, itemId: String, episodeId: String): RemovedDownload {
+        val row = downloadRepository.deferCancel(account, itemId, episodeId)
+        if (row == null) downloadRepository.remove(account, itemId, episodeId)
+        return RemovedDownload(itemId, episodeId, row)
     }
 
     /** Sets the finished mark, keeping the progress from before it for Undo. */
@@ -124,25 +209,40 @@ internal class RowUndos(
         episodeId: String,
         isFinished: Boolean,
         durationSec: Double,
+    ): Unit = mark(
+        account,
+        listOf(EpisodeToMark(itemId, episodeId, durationSec)),
+        isFinished,
+        if (isFinished) "Marked as finished" else "Marked as not finished",
+    )
+
+    /** The batch form: one direction for all of [episodes], behind one Undo. */
+    suspend fun setFinished(
+        account: ActiveAccount,
+        episodes: List<EpisodeToMark>,
+        isFinished: Boolean,
+    ): Unit = mark(account, episodes, isFinished, markedEpisodesLine(episodes.size, isFinished))
+
+    private suspend fun mark(
+        account: ActiveAccount,
+        episodes: List<EpisodeToMark>,
+        isFinished: Boolean,
+        text: String,
     ) {
-        val before = progressRepository.snapshot(account, itemId, episodeId)
-        progressRepository.setFinished(account, itemId, episodeId, isFinished, durationSec)
-        val after = progressRepository.snapshot(account, itemId, episodeId)?.lastUpdateMs
-        offer(
-            RowUndo.Progress(
-                itemId,
-                episodeId,
-                before,
-                after,
-                if (isFinished) "Marked as finished" else "Marked as not finished",
-            ),
-        )
+        if (episodes.isEmpty()) return
+        val changes = episodes.map {
+            val before = progressRepository.snapshot(account, it.itemId, it.episodeId)
+            progressRepository.setFinished(account, it.itemId, it.episodeId, isFinished, it.durationSec)
+            val after = progressRepository.snapshot(account, it.itemId, it.episodeId)?.lastUpdateMs
+            ProgressChange(it.itemId, it.episodeId, before, after)
+        }
+        offer(RowUndo.Progress(changes, isFinished, text))
     }
 
     /** Swaps the offer first, so an Undo tap on the old notice cannot win while it settles. */
     private fun offer(next: RowUndo) {
         val older = pending.getAndUpdate { next }
-        older?.let { settle(it) }
+        older?.let { settle(it, next) }
     }
 
     /**
@@ -154,21 +254,32 @@ internal class RowUndos(
         scope.launch {
             val account = authRepository.account() ?: return@launch
             when (shown) {
-                is RowUndo.Download -> if (shown.deferred != null) {
-                    downloadRepository.restoreDeferred(account, shown.deferred)
-                } else {
-                    downloadRepository.download(account, shown.itemId, shown.episodeId)
-                        .onFailure { onMessage(actionFailureText(it, "Could not start the download")) }
+                is RowUndo.Download -> {
+                    // Only the first refusal is said: the rest give the same answer.
+                    var refusal: String? = null
+                    shown.removed.forEach { removed ->
+                        if (removed.deferred != null) {
+                            downloadRepository.restoreDeferred(account, removed.deferred)
+                        } else {
+                            downloadRepository.download(account, removed.itemId, removed.episodeId)
+                                .onFailure {
+                                    refusal = refusal ?: actionFailureText(it, "Could not start the download")
+                                }
+                        }
+                    }
+                    refusal?.let(onMessage)
                 }
 
                 // False when something newer wrote the row; the newer state stands.
-                is RowUndo.Progress -> progressRepository.restore(
-                    account,
-                    shown.itemId,
-                    shown.episodeId,
-                    shown.before,
-                    ifUnchangedSince = shown.after,
-                )
+                is RowUndo.Progress -> shown.changes.forEach {
+                    progressRepository.restore(
+                        account,
+                        it.itemId,
+                        it.episodeId,
+                        it.before,
+                        ifUnchangedSince = it.after,
+                    )
+                }
             }
         }
     }
@@ -176,14 +287,16 @@ internal class RowUndos(
     /** Lets [shown] stand once its notice closes with no undo. */
     fun dismiss(shown: RowUndo) {
         if (!pending.compareAndSet(shown, null)) return
-        settle(shown)
+        settle(shown, next = null)
     }
 
-    /** Playback of this item started here, so a finished-mark undo would fight it. */
+    /**
+     * Playback of this item started here, so a finished-mark undo would fight it. Only what
+     * plays leaves the offer: the rest of a selection can still be taken back.
+     */
     fun dropProgressUndo(itemId: String, episodeId: String?) {
         val last = pending.value as? RowUndo.Progress ?: return
-        if (last.itemId != itemId || (episodeId != null && last.episodeId != episodeId)) return
-        pending.compareAndSet(last, null)
+        pending.compareAndSet(last, last.without(itemId, episodeId))
     }
 
     /**
@@ -191,16 +304,15 @@ internal class RowUndos(
      * deferred delete is finished on a scope that outlives the view model.
      */
     fun settleOnClose() {
-        val last = pending.getAndUpdate { null } ?: return
-        val row = (last as? RowUndo.Download)?.deferred ?: return
-        downloadRepository.finalizeDeferredLater(last.account, listOf(row))
+        val last = pending.getAndUpdate { null } as? RowUndo.Download ?: return
+        downloadRepository.finalizeDeferredLater(last.account, last.removed.mapNotNull { it.deferred })
     }
 
     /** Only a deferred delete has work left: its files are still on disk until now. */
-    private fun settle(last: RowUndo) {
-        if (last !is RowUndo.Download) return
-        val row = last.deferred ?: return
-        scope.launch { downloadRepository.finalizeDeferred(last.account, row) }
+    private fun settle(last: RowUndo, next: RowUndo?) {
+        val rows = rowsToSettle(last, next)
+        if (last !is RowUndo.Download || rows.isEmpty()) return
+        scope.launch { rows.forEach { downloadRepository.finalizeDeferred(last.account, it) } }
     }
 }
 

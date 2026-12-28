@@ -2,6 +2,7 @@ package io.github.lightheaded.lugu.core.sync
 
 import io.github.lightheaded.lugu.core.api.AbsClient
 import io.github.lightheaded.lugu.core.api.AbsJson
+import io.github.lightheaded.lugu.core.api.AuthExpiredException
 import io.github.lightheaded.lugu.core.api.LibraryItemDto
 import io.github.lightheaded.lugu.core.api.librarySeries
 import io.github.lightheaded.lugu.core.api.seriesRefFor
@@ -35,6 +36,8 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -44,6 +47,48 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** An episode pass ended, and [failed] of its [total] podcasts gave no answer. */
+class EpisodesMissingException(val failed: Int, val total: Int, cause: Throwable) : Exception(
+    if (total == 1) {
+        "Some episodes are missing. 1 podcast could not be fetched."
+    } else {
+        "Some episodes are missing. $failed of $total podcasts could not be fetched."
+    },
+    cause,
+)
+
+/**
+ * Runs [fetch] for each podcast in turn, and returns how many there were.
+ *
+ * One that fails does not stop the rest. At the end, any failure is thrown as one
+ * [EpisodesMissingException], so that a caller cannot take an incomplete pass for a complete
+ * one. A session that ended is thrown at once, as it is: each of the rest would get the same
+ * answer, and it has words of its own on the screen.
+ *
+ * [fetch] returns a caught failure, which can be the cancellation of this pass. So the pass
+ * looks for itself whether it still has to run.
+ */
+internal suspend fun fetchEachPodcast(
+    ids: List<String>,
+    onProgress: (done: Int, total: Int) -> Unit,
+    fetch: suspend (id: String) -> Result<Unit>,
+): Int {
+    var failed = 0
+    var firstFailure: Throwable? = null
+    ids.forEachIndexed { index, id ->
+        val failure = fetch(id).exceptionOrNull()
+        currentCoroutineContext().ensureActive()
+        if (failure != null) {
+            if (failure is AuthExpiredException && failure.isSessionEnded) throw failure
+            failed++
+            if (firstFailure == null) firstFailure = failure
+        }
+        onProgress(index + 1, ids.size)
+    }
+    firstFailure?.let { throw EpisodesMissingException(failed, ids.size, it) }
+    return ids.size
+}
 
 /** A computed row on the library screen. */
 enum class ShelfKind(val label: String) {
@@ -270,9 +315,10 @@ class LibraryRepository @Inject constructor(
      * drops one as it gains one. The socket's item update and opening the podcast both
      * refresh it, which covers that case while the app runs.
      *
-     * A podcast that fails is skipped, so one unreachable item cannot stop the rest. A pass
-     * that starts while another runs returns at once, because the other pass does the same
-     * work. Returns how many podcasts this pass fetched.
+     * A podcast that fails is skipped, so one unreachable item cannot stop the rest, and the
+     * pass then ends as a failure that says so. See [fetchEachPodcast]. A pass that starts
+     * while another runs returns 0 at once, because the other pass does the same work.
+     * Returns how many podcasts this pass fetched.
      */
     suspend fun fillEpisodeDates(
         account: ActiveAccount,
@@ -287,11 +333,7 @@ class LibraryRepository @Inject constructor(
                 .filter { MediaType.fromWire(it.mediaType) == MediaType.PODCAST }
                 .filter { (held[it.id] ?: 0) < it.numEpisodes }
 
-            partial.forEachIndexed { index, podcast ->
-                syncItemDetail(account, podcast.id)
-                onProgress(index + 1, partial.size)
-            }
-            partial.size
+            fetchEachPodcast(partial.map { it.id }, onProgress) { id -> syncItemDetail(account, id) }
         } finally {
             episodeDatesLock.unlock()
         }

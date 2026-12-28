@@ -180,6 +180,9 @@ class LibraryGridTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.waitUntil(UI_TIMEOUT_MS) { nodeExists(hasText(LIBRARY_TAB)) }
         compose.onNodeWithText(LIBRARY_TAB).performClick()
+        // A podcast library opens on its episodes, and these tests are about the grid.
+        compose.waitUntil(UI_TIMEOUT_MS) { nodeExists(hasText(PODCAST_GRID_LINK)) }
+        compose.onNodeWithText(PODCAST_GRID_LINK).performClick()
     }
 
     private fun nodeExists(matcher: androidx.compose.ui.test.SemanticsMatcher): Boolean =
@@ -311,6 +314,7 @@ class LibraryGridTest {
         const val AUTHOR = "Marisol Fen"
 
         const val LIBRARY_TAB = "Library"
+        const val PODCAST_GRID_LINK = "Podcasts"
         const val UI_TIMEOUT_MS = 30_000L
 
         val SEEDED_TABLES = listOf(
