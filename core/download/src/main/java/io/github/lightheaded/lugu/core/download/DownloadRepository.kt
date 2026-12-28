@@ -16,12 +16,14 @@ import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.db.EpisodeDao
 import io.github.lightheaded.lugu.core.db.LibraryItemDao
 import io.github.lightheaded.lugu.core.db.ProgressDao
+import io.github.lightheaded.lugu.core.db.QueueDao
 import io.github.lightheaded.lugu.core.db.episodeKeyOf
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.Clock
 import io.github.lightheaded.lugu.core.sync.DownloadPrefs
+import io.github.lightheaded.lugu.core.sync.SettledQueueKey
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -206,6 +208,7 @@ class DownloadRepository @Inject constructor(
     private val authRepository: AuthRepository,
     private val itemDao: LibraryItemDao,
     private val episodeDao: EpisodeDao,
+    private val queueDao: QueueDao,
 ) {
     /**
      * Outlives every screen: for [finalizeDeferredLater], and for the queue pump that each
@@ -778,6 +781,7 @@ class DownloadRepository @Inject constructor(
             completedAtMs = row.completedAtMs,
             error = row.error,
         )
+        settleInQueue(row)
         if (row.isHeldByMedia3()) stopFiles(row)
         pumpLater()
         return row
@@ -796,6 +800,7 @@ class DownloadRepository @Inject constructor(
     suspend fun remove(account: ActiveAccount, itemId: String, episodeId: String?) {
         val episodeKey = episodeKeyOf(episodeId)
         val row = downloadDao.get(account.serverId, account.userId, itemId, episodeKey) ?: return
+        settleInQueue(row)
         removeRow(row)
         // A cancelled item makes room for the next one.
         pumpLater()
@@ -831,7 +836,23 @@ class DownloadRepository @Inject constructor(
             completedAtMs = row.completedAtMs,
             error = null,
         )
+        settleInQueue(row)
         return row
+    }
+
+    /**
+     * Tells the queue rule that the listener has decided about this download.
+     *
+     * Every removal by hand comes through here, from any screen. Without it, an item that
+     * was downloaded and removed before the rule's first pass, for example away from Wi-Fi,
+     * came back when that pass ran. Only for an entry that is queued now: a mark on anything
+     * else would stop its download when somebody queues it later.
+     */
+    private suspend fun settleInQueue(row: DownloadEntity) {
+        if (!downloadPrefs.current().autoDownloadQueue) return
+        if (queueDao.count(row.serverId, row.userId, row.libraryItemId, row.episodeKey) == 0) return
+        val key = SettledQueueKey.of(row.serverId, row.userId, row.libraryItemId, row.episodeKey)
+        downloadPrefs.updateSettledQueueKeys { it + key }
     }
 
     /**
@@ -978,9 +999,11 @@ class DownloadRepository @Inject constructor(
                 row.episodeKey,
             ) ?: continue
             if (!progress.isFinished || progress.lastUpdateMs > cutoff) continue
-            remove(account, row.libraryItemId, row.episodeKey.ifEmpty { null })
+            // Not [remove], which is for a removal by hand.
+            removeRow(row)
             removed += 1
         }
+        if (removed > 0) pumpLater()
         return removed
     }
 

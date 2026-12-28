@@ -314,7 +314,7 @@ class LibraryGridTest {
         const val AUTHOR = "Marisol Fen"
 
         const val LIBRARY_TAB = "Library"
-        const val PODCAST_GRID_LINK = "Podcasts"
+        const val PODCAST_GRID_LINK = "All podcasts"
         const val UI_TIMEOUT_MS = 30_000L
 
         val SEEDED_TABLES = listOf(

@@ -64,6 +64,7 @@ import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
 import io.github.lightheaded.lugu.core.model.PodcastTrim
 import io.github.lightheaded.lugu.core.model.formatLengthCompact
+import io.github.lightheaded.lugu.core.sync.DownloadSettings
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.sync.EpisodeHit
 import io.github.lightheaded.lugu.core.sync.QueueItem
@@ -178,6 +179,16 @@ class LibraryScreensScreenshotTest {
     @Test
     fun `the library tab reads correctly in the dark`() {
         capture("library_tab_dark", dark = true) { HomeShellPreview(libraryTab = true) }
+    }
+
+    @Test
+    fun `a podcast library opens on its episodes under the same chips`() {
+        capture("library_episodes_light", dark = false) { EpisodesTabPreview() }
+    }
+
+    @Test
+    fun `the episodes of a podcast library read correctly in the dark`() {
+        capture("library_episodes_dark", dark = true) { EpisodesTabPreview() }
     }
 
     @Test
@@ -675,6 +686,40 @@ private fun LibraryTabPreview() {
     )
 }
 
+/** The Library tab on a podcast library: the episode list in place of the grid. */
+@Composable
+private fun EpisodesTabPreview() {
+    val rows = EPISODES.map { AllEpisodesRow(it, podcastTitle = "The Long Wave") }
+    LibraryContent(
+        state = LIBRARY_STATE.copy(selectedLibraryId = "lib_pods", isPodcastLibrary = true, items = emptyList()),
+        queryText = "",
+        coverUrlFor = { null },
+        controls = INERT_CONTROLS,
+        selection = INERT_SELECTION,
+        onOpenItem = {},
+        onBrowse = {},
+        onOpenCollections = {},
+        onOpenEpisodes = {},
+        view = LibraryTabView.EPISODES,
+        episodes = { browseLinks ->
+            EpisodesPane(
+                state = AllEpisodesUiState(
+                    libraryId = "lib_pods",
+                    episodes = rows,
+                    episodeCount = rows.size,
+                    loaded = true,
+                ),
+                queryText = "",
+                library = EpisodesLibrary("lib_pods"),
+                actions = EpisodesActions(),
+                rowActions = EpisodeRowActions(),
+                selection = EpisodeSelectionActions(),
+                browseLinks = browseLinks,
+            )
+        },
+    )
+}
+
 /**
  * The same screen with a selection running.
  *
@@ -977,71 +1022,31 @@ private fun QueuePreview() {
         },
     ) { padding ->
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
+            item { QueueDownloadSwitch(settings = DownloadSettings(autoDownloadQueue = true), onChange = {}) }
             items(QUEUE.size) { index -> QueueRowPreview(QUEUE[index], index + 1) }
         }
     }
 }
 
+/** The real row, so the picture follows a change to its controls. */
 @Composable
 private fun QueueRowPreview(item: QueueItem, position: Int) {
-    Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                "$position",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-            Column(Modifier.weight(1f)) {
-                Text(
-                    item.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        buildString {
-                            item.author?.let { append(it).append(" · ") }
-                            append(item.durationSec.takeIf { it > 0 }?.let(::formatLengthCompact) ?: "—")
-                            if (item.isSuggestion) append(" · suggested")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (item.isDownloaded) {
-                        Icon(
-                            Icons.Default.DownloadDone,
-                            contentDescription = "Downloaded",
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            IconButton(onClick = {}) {
-                Icon(Icons.Default.Close, contentDescription = "Remove from queue")
-            }
-            Icon(
-                Icons.Default.DragHandle,
-                contentDescription = "Long-press and drag to reorder",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 8.dp),
-            )
-        }
-    }
+    QueueRowView(
+        item = item,
+        download = if (item.isDownloaded) {
+            DownloadStatus(item.libraryItemId, item.episodeId, "", null, DownloadState.COMPLETED, 1f, 0, 0, null)
+        } else {
+            null
+        },
+        position = position,
+        onTap = {},
+        onPlay = {},
+        onDownload = {},
+        onRemoveDownload = {},
+        onRemove = {},
+        onMoveUp = {},
+        onMoveDown = {},
+    )
 }
 
 // ---------------------------------------------------------------------------------------

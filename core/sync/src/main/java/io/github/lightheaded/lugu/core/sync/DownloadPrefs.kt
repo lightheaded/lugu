@@ -7,13 +7,16 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
 
 private val Context.downloadPrefsStore: DataStore<Preferences> by preferencesDataStore(name = "lugu_downloads")
 
@@ -45,7 +48,24 @@ data class DownloadSettings(
     val hasAutoDownloadRule: Boolean
         get() = autoDownloadQueue || autoDownloadNextInSeries > 0 || autoDownloadLatestEpisodes > 0
 
+    /**
+     * What the queue switch says under its title, on Up next and in Settings.
+     *
+     * The job that asks for these downloads waits for Wi-Fi. The files follow [wifiOnly], as
+     * every download does, so with that setting off the words must not promise Wi-Fi.
+     */
+    val autoDownloadQueueNote: String
+        get() = if (wifiOnly) {
+            "New entries in Up next download by themselves, so they are ready to play"
+        } else {
+            "Downloads start on Wi-Fi, but can continue on mobile data because “Wi-Fi only” " +
+                "is off in Settings"
+        }
+
     companion object {
+        /** The title of the queue switch, the same on both screens that show it. */
+        const val AUTO_DOWNLOAD_QUEUE_TITLE = "Download queued items on Wi-Fi"
+
         const val DEFAULT_CAP_BYTES = 8L * 1024 * 1024 * 1024
 
         /** Offered as one-tap choices in settings. */
@@ -64,6 +84,14 @@ data class DownloadSettings(
     }
 }
 
+/** How the memory of the queue rule names an entry. The rule is `QueueDownloadRule`. */
+object SettledQueueKey {
+    fun prefix(serverId: String, userId: String): String = "$serverId/$userId/"
+
+    fun of(serverId: String, userId: String, itemId: String, episodeKey: String): String =
+        "${prefix(serverId, userId)}$itemId#$episodeKey"
+}
+
 @Singleton
 class DownloadPrefs @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -71,6 +99,8 @@ class DownloadPrefs @Inject constructor(
     private val store = context.downloadPrefsStore
 
     val settings: Flow<DownloadSettings> = store.data.map { it.toSettings() }
+        // The store also holds the settled queue entries, which are not a setting.
+        .distinctUntilChanged()
 
     suspend fun current(): DownloadSettings = settings.first()
 
@@ -92,6 +122,20 @@ class DownloadPrefs @Inject constructor(
 
     suspend fun setAutoDownloadQueue(enabled: Boolean) {
         store.edit { it[AUTO_DOWNLOAD_QUEUE] = enabled }
+    }
+
+    /** The queue entries that the queue rule has done its work for. See `QueueDownloadRule`. */
+    suspend fun settledQueueKeys(): Set<String> = store.data.first()[SETTLED_QUEUE_KEYS].orEmpty()
+
+    /**
+     * Held by whoever changes the queue and the settled entries together, and by the watch
+     * that forgets the entries that left the queue. Without it, the watch can forget an
+     * entry in the moment before an Undo puts that entry back.
+     */
+    val settledQueueLock = Mutex()
+
+    suspend fun updateSettledQueueKeys(change: (Set<String>) -> Set<String>) {
+        store.edit { it[SETTLED_QUEUE_KEYS] = change(it[SETTLED_QUEUE_KEYS].orEmpty()) }
     }
 
     suspend fun setAutoDownloadNextInSeries(count: Int) {
@@ -132,6 +176,7 @@ class DownloadPrefs @Inject constructor(
         val STORAGE_CAP = longPreferencesKey("storage_cap_bytes")
         val AUTO_DELETE_DAYS = intPreferencesKey("auto_delete_finished_days")
         val AUTO_DOWNLOAD_QUEUE = booleanPreferencesKey("auto_download_queue")
+        val SETTLED_QUEUE_KEYS = stringSetPreferencesKey("settled_queue_keys")
         val AUTO_DOWNLOAD_SERIES = intPreferencesKey("auto_download_next_in_series")
         val AUTO_DOWNLOAD_EPISODES = intPreferencesKey("auto_download_latest_episodes")
         val NOTIFY_NEW_EPISODES = booleanPreferencesKey("notify_new_episodes")

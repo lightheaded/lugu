@@ -43,27 +43,67 @@ class AutoDownloader @Inject constructor(
         val settings = downloadPrefs.current()
         if (!settings.hasAutoDownloadRule) return AutoDownloadResult(queued = 0, refused = 0)
 
+        val queue = if (settings.autoDownloadQueue) fromQueue(account) else emptyList()
         val wanted = buildList {
-            if (settings.autoDownloadQueue) addAll(fromQueue(account))
+            addAll(queue)
             if (settings.autoDownloadNextInSeries > 0) addAll(fromSeries(account, settings))
             if (settings.autoDownloadLatestEpisodes > 0) addAll(fromPodcasts(account, settings))
         }.distinct()
+        return fetch(account, wanted, queue.toSet())
+    }
 
+    /** The queue rule alone, for the pass that follows a change of the queue at once. */
+    suspend fun runQueueRule(account: ActiveAccount): AutoDownloadResult {
+        if (!downloadPrefs.current().autoDownloadQueue) return AutoDownloadResult(queued = 0, refused = 0)
+        val queue = fromQueue(account)
+        val result = fetch(account, queue, queue.toSet())
+        // A newer pass can replace this one between the row of a download and its start. The
+        // newer pass sees the row and asks for nothing, so it starts what waits.
+        runCatching { downloadRepository.pumpQueue() }
+        return result
+    }
+
+    private suspend fun fetch(account: ActiveAccount, wanted: List<Target>, queue: Set<Target>): AutoDownloadResult {
         var queued = 0
         var refused = 0
         for (target in wanted) {
-            if (hasRow(account, target)) continue
-            downloadRepository.download(account, target.itemId, target.episodeId)
-                .onSuccess { queued += 1 }
-                .onFailure { refused += 1 }
+            // Settled since this pass read the queue: the listener cancelled it meanwhile.
+            if (target in queue && keyOf(account, target) in downloadPrefs.settledQueueKeys()) continue
+            val settled = if (hasRow(account, target)) {
+                true
+            } else {
+                downloadRepository.download(account, target.itemId, target.episodeId)
+                    .onSuccess { queued += 1 }
+                    .onFailure { refused += 1 }
+                    .fold(onSuccess = { true }, onFailure = QueueDownloadRule::isFinalRefusal)
+            }
+            // Written one at a time, so a pass that stops half way keeps what it did.
+            // Not for an entry that has left the queue: it must count as new if it returns.
+            if (settled && target in queue && isQueued(account, target)) {
+                downloadPrefs.updateSettledQueueKeys { it + keyOf(account, target) }
+            }
         }
         return AutoDownloadResult(queued, refused)
     }
 
-    /** Everything queued, because the queue is a statement about what happens next. */
-    private suspend fun fromQueue(account: ActiveAccount): List<Target> =
-        queueDao.all(account.serverId, account.userId)
+    /**
+     * What is queued and not settled yet, because the queue is a statement about what
+     * happens next. See [QueueDownloadRule] for why a settled entry is left alone.
+     */
+    private suspend fun fromQueue(account: ActiveAccount): List<Target> {
+        // The queue first: an Undo writes the marks before the entries, so whoever sees a
+        // restored entry in this order also sees its mark.
+        val queued = queueDao.all(account.serverId, account.userId)
             .map { Target(it.libraryItemId, it.episodeKey.toEpisodeIdOrNull()) }
+        val settled = downloadPrefs.settledQueueKeys()
+        return queued.filterNot { keyOf(account, it) in settled }
+    }
+
+    private suspend fun isQueued(account: ActiveAccount, target: Target): Boolean =
+        queueDao.count(account.serverId, account.userId, target.itemId, episodeKeyOf(target.episodeId)) > 0
+
+    private fun keyOf(account: ActiveAccount, target: Target): String =
+        QueueDownloadRule.key(account, target.itemId, episodeKeyOf(target.episodeId))
 
     /**
      * The next unstarted volumes of every series already being read.

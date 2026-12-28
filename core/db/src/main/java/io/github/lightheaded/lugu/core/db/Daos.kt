@@ -2082,6 +2082,50 @@ interface QueueDao {
         upsertAll(all(serverId, userId).renumbered())
         return head
     }
+
+    /**
+     * Takes the entries in [keys] ([QueueEntity.key]) out, and returns the queue from before.
+     *
+     * One transaction, so an entry that starts to play at the same moment is either in the
+     * returned queue and taken out here, or in neither.
+     */
+    @Transaction
+    suspend fun takeOut(serverId: String, userId: String, keys: Set<String>): List<QueueEntity> {
+        val before = all(serverId, userId)
+        before.filter { it.key in keys }.forEach { delete(serverId, userId, it.libraryItemId, it.episodeKey) }
+        upsertAll(before.filterNot { it.key in keys }.renumbered())
+        return before
+    }
+
+    /** Undoes [takeOut] for the entries in [keys]. See [withPutBack] for the order. */
+    @Transaction
+    suspend fun putBack(serverId: String, userId: String, before: List<QueueEntity>, keys: Set<String>) {
+        upsertAll(withPutBack(all(serverId, userId), before, keys))
+    }
+}
+
+/** Names an entry inside one account's queue. */
+val QueueEntity.key: String get() = "$libraryItemId#$episodeKey"
+
+/**
+ * The queue [now] with the entries [keys] of the queue [before] put back.
+ *
+ * Only those entries come back, and one that is queued again already stays where it is.
+ * So what was added since stays, and what played or was removed since stays away. Each
+ * entry goes after the nearest entry that was in front of it, or else before the nearest
+ * one that was behind it. With no old neighbour left it goes to the front: that is where
+ * it was, seen from anything that was added to the end since.
+ */
+internal fun withPutBack(now: List<QueueEntity>, before: List<QueueEntity>, keys: Set<String>): List<QueueEntity> {
+    val result = now.toMutableList()
+    before.forEachIndexed { index, entry ->
+        if (entry.key !in keys || result.any { it.key == entry.key }) return@forEachIndexed
+        val places = result.withIndex().associate { (place, queued) -> queued.key to place }
+        val inFront = before.subList(0, index).asReversed().firstNotNullOfOrNull { places[it.key] }
+        val behind = before.subList(index + 1, before.size).firstNotNullOfOrNull { places[it.key] }
+        result.add(inFront?.plus(1) ?: behind ?: 0, entry)
+    }
+    return result.renumbered()
 }
 
 /**

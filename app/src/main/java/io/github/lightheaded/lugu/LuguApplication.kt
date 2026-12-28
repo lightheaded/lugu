@@ -19,6 +19,7 @@ import io.github.lightheaded.lugu.core.download.CoverVersions
 import io.github.lightheaded.lugu.core.download.DownloadEngine
 import io.github.lightheaded.lugu.core.download.DownloadRepository
 import io.github.lightheaded.lugu.core.download.DownloadScheduler
+import io.github.lightheaded.lugu.core.download.QueueDownloadWatcher
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.CrashReportingPrefs
 import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
@@ -48,6 +49,8 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
     @Inject lateinit var downloadEngine: DownloadEngine
 
     @Inject lateinit var downloadRepository: DownloadRepository
+
+    @Inject lateinit var queueDownloadWatcher: QueueDownloadWatcher
 
     @Inject lateinit var coverStore: CoverStore
 
@@ -118,6 +121,10 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
             // of anything that removed rows without going through the repository.
             runCatching { downloadRepository.sweepCovers() }
         }
+
+        // Downloads what the listener queues, when they asked for that. Off by default, and
+        // then it reads one setting and the account, and nothing else.
+        queueDownloadWatcher.start(scope)
 
         // A cover that changed on the server replaces the stored cover of a download. The
         // versions change when a sync writes the mirror, a page at a time, so the check waits

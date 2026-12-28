@@ -9,22 +9,40 @@ import io.github.lightheaded.lugu.core.db.QueueEntity
 import io.github.lightheaded.lugu.core.db.QueueRow
 import io.github.lightheaded.lugu.core.db.QueueSource
 import io.github.lightheaded.lugu.core.db.episodeKeyOf
+import io.github.lightheaded.lugu.core.db.key
 import io.github.lightheaded.lugu.core.db.toEpisodeIdOrNull
 import io.github.lightheaded.lugu.core.model.MediaType
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
- * A copy of the whole queue, held only long enough for an undo to use it.
+ * What one removal took out of the queue, held only long enough for an undo to use it.
  *
  * Opaque on purpose: it carries stored rows, which are the database's business and not a
  * screen's. A caller can say how many there were and hand it back, and nothing else.
  */
-class QueueSnapshot internal constructor(internal val entries: List<QueueEntity>) {
-    val size: Int get() = entries.size
-    val isEmpty: Boolean get() = entries.isEmpty()
+class QueueRemoval internal constructor(
+    internal val account: ActiveAccount,
+    /** The whole queue from before, for the old places. */
+    internal val before: List<QueueEntity>,
+    /** The entries that this removal took out, by [QueueEntity.key]. */
+    internal val removed: Set<String>,
+    /** The ones among them that the queue download rule had settled. */
+    internal val settled: Set<String>,
+) {
+    /**
+     * Queued again since, by hand. The listener has dealt with these, and they can have
+     * played or gone again by the time of the undo, so the undo leaves them alone.
+     */
+    internal val queuedAgain: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    val size: Int get() = removed.size
 }
 
 /** One thing waiting to be played. */
@@ -103,8 +121,12 @@ class QueueRepository @Inject constructor(
     private val seriesDao: ItemSeriesDao,
     private val episodeDao: EpisodeDao,
     private val queuePrefs: QueuePrefs,
+    private val downloadPrefs: DownloadPrefs,
     private val clock: Clock,
 ) {
+    /** The removal that an undo can still ask for. One screen offers it, one at a time. */
+    @Volatile private var lastRemoval: QueueRemoval? = null
+
     fun observe(account: ActiveAccount): Flow<List<QueueItem>> =
         queueDao.observeRows(account.serverId, account.userId).map { rows -> rows.map { it.toItem() } }
 
@@ -119,34 +141,60 @@ class QueueRepository @Inject constructor(
         queueDao.addFirst(entry(account, itemId, episodeId, QueueSource.USER))
     }
 
-    suspend fun remove(account: ActiveAccount, itemId: String, episodeId: String?) {
-        queueDao.removeAndRenumber(account.serverId, account.userId, itemId, episodeKeyOf(episodeId))
+    /**
+     * Takes [entries] out in one step, each an item id and an episode id. Returns what an
+     * undo needs, or null if none of them was queued any more.
+     */
+    suspend fun remove(account: ActiveAccount, entries: List<Pair<String, String?>>): QueueRemoval? =
+        takeOut(account, entries.mapTo(mutableSetOf()) { (itemId, episodeId) -> "$itemId#${episodeKeyOf(episodeId)}" })
+
+    /** Takes everything out. Returns what an undo needs, or null if the queue was empty. */
+    suspend fun clear(account: ActiveAccount): QueueRemoval? =
+        takeOut(account, queueDao.all(account.serverId, account.userId).mapTo(mutableSetOf()) { it.key })
+
+    private suspend fun takeOut(account: ActiveAccount, keys: Set<String>): QueueRemoval? {
+        // Before the entries go: the queue watch forgets them soon after.
+        val settled = downloadPrefs.settledQueueKeys()
+        val before = queueDao.takeOut(account.serverId, account.userId, keys)
+        val removed = before.map { it.key }.filterTo(mutableSetOf()) { it in keys }
+        if (removed.isEmpty()) return null
+        return QueueRemoval(
+            account = account,
+            before = before,
+            removed = removed,
+            settled = removed.filterTo(mutableSetOf()) { settledKey(account, it) in settled },
+        ).also { lastRemoval = it }
     }
 
     suspend fun move(account: ActiveAccount, from: Int, to: Int) {
         queueDao.move(account.serverId, account.userId, from, to)
     }
 
-    suspend fun clear(account: ActiveAccount) {
-        queueDao.clear(account.serverId, account.userId)
-    }
-
     /**
-     * The queue exactly as it is stored, so that an undo can put it back.
+     * Puts back what [removal] took out, and nothing else. What was queued since stays, and
+     * what played or was removed since stays away.
      *
-     * Taken at the entity level rather than from [observe], because that is what makes the
-     * restore exact: position, the time each entry was added, and whether a continuation
-     * rule put it there rather than the listener all survive the round trip. Rebuilding
-     * from titles would quietly turn suggestions into choices and lose the original order.
+     * The stored rows go back, so the time each entry was added and whether a continuation
+     * rule put it there survive. So does the mark of the queue download rule: a download
+     * that was deleted by hand must not come back because its entry does. The marks go
+     * first, so a download pass that sees an entry also sees its mark.
      */
-    suspend fun snapshot(account: ActiveAccount): QueueSnapshot =
-        QueueSnapshot(queueDao.all(account.serverId, account.userId))
-
-    /** Puts [snapshot] back, replacing whatever is queued now. */
-    suspend fun restore(account: ActiveAccount, snapshot: QueueSnapshot) {
-        queueDao.clear(account.serverId, account.userId)
-        if (snapshot.entries.isNotEmpty()) queueDao.upsertAll(snapshot.entries)
+    suspend fun restore(removal: QueueRemoval) = withContext(NonCancellable) {
+        val account = removal.account
+        val keys = removal.removed - removal.queuedAgain
+        if (keys.isEmpty()) return@withContext
+        downloadPrefs.settledQueueLock.withLock {
+            val settled = removal.settled.intersect(keys).map { settledKey(account, it) }
+            // With the setting off the rule has no memory, so that it starts afresh.
+            if (settled.isNotEmpty() && downloadPrefs.current().autoDownloadQueue) {
+                downloadPrefs.updateSettledQueueKeys { it + settled }
+            }
+            queueDao.putBack(account.serverId, account.userId, removal.before, keys)
+        }
     }
+
+    private fun settledKey(account: ActiveAccount, entryKey: String): String =
+        SettledQueueKey.prefix(account.serverId, account.userId) + entryKey
 
     /**
      * What to play now that something has finished, and whether it was asked for.
@@ -235,15 +283,20 @@ class QueueRepository @Inject constructor(
         )
     }
 
-    private fun entry(account: ActiveAccount, itemId: String, episodeId: String?, source: String) = QueueEntity(
-        serverId = account.serverId,
-        userId = account.userId,
-        libraryItemId = itemId,
-        episodeKey = episodeKeyOf(episodeId),
-        position = 0,
-        addedAtMs = clock.nowMs(),
-        source = source,
-    )
+    /** A row to add. Every way into the queue comes through here, so a pending undo hears of it. */
+    private fun entry(account: ActiveAccount, itemId: String, episodeId: String?, source: String): QueueEntity {
+        val entry = QueueEntity(
+            serverId = account.serverId,
+            userId = account.userId,
+            libraryItemId = itemId,
+            episodeKey = episodeKeyOf(episodeId),
+            position = 0,
+            addedAtMs = clock.nowMs(),
+            source = source,
+        )
+        lastRemoval?.queuedAgain?.add(entry.key)
+        return entry
+    }
 
     private fun QueueRow.toItem() = QueueItem(
         libraryItemId = libraryItemId,

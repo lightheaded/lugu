@@ -117,6 +117,7 @@ object DownloadScheduler {
     private const val AUTO_DOWNLOAD_WORK = "lugu-auto-download"
     private const val AUTO_DOWNLOAD_NOW_WORK = "lugu-auto-download-now"
     private const val QUEUE_WORK = "lugu-download-queue"
+    private const val FETCH_QUEUED_WORK = "lugu-fetch-queued"
 
     /**
      * Runs the download queue when a network is there, also after a restart.
@@ -177,5 +178,25 @@ object DownloadScheduler {
             .build()
         WorkManager.getInstance(context)
             .enqueueUniqueWork(AUTO_DOWNLOAD_NOW_WORK, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /**
+     * Downloads what is new in the play queue, now or as soon as there is unmetered Wi-Fi.
+     *
+     * Unmetered for the reason [schedulePeriodic] gives. No battery constraint: somebody
+     * has just queued the item, and expects to see it arrive.
+     *
+     * `REPLACE`, with a name of its own. A pass reads the whole queue, so the new pass also
+     * does what the replaced one had left, and an entry added while a pass runs is not lost.
+     * `KEEP` would lose it, and an appended job would leave one waiting job for each entry
+     * that is queued away from Wi-Fi.
+     */
+    fun fetchQueued(context: Context) {
+        val request = OneTimeWorkRequestBuilder<QueueDownloadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork(FETCH_QUEUED_WORK, ExistingWorkPolicy.REPLACE, request)
     }
 }

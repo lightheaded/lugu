@@ -913,12 +913,13 @@ internal fun settingEntries(
             SettingEntry(
                 id = "auto-download-queue",
                 category = "Downloads",
-                title = "Download what is queued",
-                keywords = "downloading ahead auto download queue ahead offline automatic prefetch",
+                title = DownloadSettings.AUTO_DOWNLOAD_QUEUE_TITLE,
+                keywords = "download what is queued downloading ahead auto download queue ahead offline " +
+                    "automatic prefetch wifi unmetered up next",
             ) {
                 SwitchRow(
-                    title = "Download what is queued",
-                    subtitle = "Anything in Up next is fetched on Wi-Fi, so it is ready when it plays",
+                    title = DownloadSettings.AUTO_DOWNLOAD_QUEUE_TITLE,
+                    subtitle = downloads.autoDownloadQueueNote,
                     checked = downloads.autoDownloadQueue,
                     onChange = viewModel::setAutoDownloadQueue,
                 )

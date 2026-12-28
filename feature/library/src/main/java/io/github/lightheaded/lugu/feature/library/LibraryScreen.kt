@@ -309,7 +309,8 @@ internal fun LibraryContent(
                 BrowseLinks(
                     onBrowse = onBrowse,
                     onOpenCollections = onOpenCollections,
-                    switchLabel = "Podcasts",
+                    // Not "Podcasts": the library itself often has that name, one line above.
+                    switchLabel = "All podcasts",
                     onSwitch = onOpenPodcasts,
                 )
             }

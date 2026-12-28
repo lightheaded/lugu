@@ -170,6 +170,7 @@ class OfflineResolutionTest {
                 ),
                 itemDao = db.libraryItemDao(),
                 episodeDao = db.episodeDao(),
+                queueDao = db.queueDao(),
             ),
         )
     }

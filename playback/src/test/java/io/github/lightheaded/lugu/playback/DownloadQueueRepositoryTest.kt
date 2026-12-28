@@ -19,6 +19,8 @@ import io.github.lightheaded.lugu.core.api.StaticServerUrlProvider
 import io.github.lightheaded.lugu.core.db.DownloadEntity
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.db.LuguDatabase
+import io.github.lightheaded.lugu.core.db.QueueEntity
+import io.github.lightheaded.lugu.core.db.QueueSource
 import io.github.lightheaded.lugu.core.db.ServerEntity
 import io.github.lightheaded.lugu.core.download.CoverStore
 import io.github.lightheaded.lugu.core.download.DownloadCache
@@ -35,6 +37,7 @@ import io.github.lightheaded.lugu.core.sync.ConnectionPrefs
 import io.github.lightheaded.lugu.core.sync.DownloadPrefs
 import io.github.lightheaded.lugu.core.sync.InMemoryAccountTokens
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
+import io.github.lightheaded.lugu.core.sync.SettledQueueKey
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -83,6 +86,7 @@ class DownloadQueueRepositoryTest {
 
     private lateinit var db: LuguDatabase
     private lateinit var repository: DownloadRepository
+    private lateinit var downloadPrefs: DownloadPrefs
 
     @Before
     fun setUp() = runTest {
@@ -129,7 +133,10 @@ class DownloadQueueRepositoryTest {
         )
         val okHttp = OkHttpClient()
         val downloadCache = DownloadCache(context = context, okHttpClient = okHttp)
-        val downloadPrefs = DownloadPrefs(context = context)
+        downloadPrefs = DownloadPrefs(context = context)
+        // The store file can outlive a test, so each one starts from the same settings.
+        downloadPrefs.setAutoDownloadQueue(false)
+        downloadPrefs.updateSettledQueueKeys { emptySet() }
         repository = DownloadRepository(
             context = context,
             client = client,
@@ -166,6 +173,7 @@ class DownloadQueueRepositoryTest {
             ),
             itemDao = db.libraryItemDao(),
             episodeDao = db.episodeDao(),
+            queueDao = db.queueDao(),
         )
     }
 
@@ -238,6 +246,54 @@ class DownloadQueueRepositoryTest {
         assertThat(row()!!.state).isEqualTo(DownloadState.WAITING)
         assertThat(row()!!.hasManifest).isFalse()
     }
+
+    /** The pass that waits for Wi-Fi has not run yet, so only the removal can say this. */
+    @Test
+    fun `a cancel by hand settles a queued entry, and Undo still brings the download back`() = runTest {
+        downloadPrefs.setAutoDownloadQueue(true)
+        db.queueDao().addLast(queued())
+        repository.download(account, ITEM, episodeId = null)
+
+        val cancelled = repository.deferCancel(account, ITEM, episodeId = null)!!
+
+        assertThat(downloadPrefs.settledQueueKeys()).containsExactly(settledKey())
+        repository.restoreDeferred(account, cancelled)
+        assertThat(row()!!.state).isEqualTo(DownloadState.WAITING)
+    }
+
+    @Test
+    fun `a delete by hand settles a queued entry`() = runTest {
+        downloadPrefs.setAutoDownloadQueue(true)
+        db.queueDao().addLast(queued())
+        db.downloadDao().upsert(completedRow())
+
+        repository.deferDelete(account, ITEM, episodeId = null)
+
+        assertThat(downloadPrefs.settledQueueKeys()).containsExactly(settledKey())
+    }
+
+    /** A mark here would stop the download when the item is queued later. */
+    @Test
+    fun `a delete of an item that is not queued settles nothing`() = runTest {
+        downloadPrefs.setAutoDownloadQueue(true)
+        db.downloadDao().upsert(completedRow())
+
+        repository.deferDelete(account, ITEM, episodeId = null)
+
+        assertThat(downloadPrefs.settledQueueKeys()).isEmpty()
+    }
+
+    private fun settledKey() = SettledQueueKey.of(account.serverId, account.userId, ITEM, "")
+
+    private fun queued() = QueueEntity(
+        serverId = account.serverId,
+        userId = account.userId,
+        libraryItemId = ITEM,
+        episodeKey = "",
+        position = 0,
+        addedAtMs = 0,
+        source = QueueSource.USER,
+    )
 
     private suspend fun row(): DownloadEntity? = db.downloadDao().get(account.serverId, account.userId, ITEM, "")
 

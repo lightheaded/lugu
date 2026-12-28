@@ -186,4 +186,46 @@ class QueueDaoTest {
         assertThat(rows.first().author).isEqualTo("Cixin Liu")
         assertThat(rows.first().isDownloaded).isFalse()
     }
+
+    @Test
+    fun `an undo puts a removed entry back in its old place and keeps what was added since`() = runTest {
+        listOf("a", "b", "c").forEach { dao().addLast(entry(it)) }
+        val before = dao().takeOut(serverId, userId, setOf("b#"))
+        assertThat(ids()).containsExactly("a", "c").inOrder()
+        dao().addLast(entry("new"))
+
+        dao().putBack(serverId, userId, before, setOf("b#"))
+
+        assertThat(ids()).containsExactly("a", "b", "c", "new").inOrder()
+        assertThat(dao().all(serverId, userId).map { it.position }).containsExactly(0, 1, 2, 3).inOrder()
+    }
+
+    @Test
+    fun `an undo does not bring back an entry that played since`() = runTest {
+        listOf("a", "b", "c").forEach { dao().addLast(entry(it)) }
+        val before = dao().takeOut(serverId, userId, setOf("b#"))
+        dao().takeHead(serverId, userId)
+
+        dao().putBack(serverId, userId, before, setOf("b#"))
+
+        assertThat(ids()).containsExactly("b", "c").inOrder()
+    }
+
+    @Test
+    fun `an undo of a clear puts everything back in front of what was added since`() {
+        val before = listOf(entry("a"), entry("pod", "one"), entry("pod", "two"))
+
+        val merged = withPutBack(listOf(entry("new")), before, before.map { it.key }.toSet())
+
+        assertThat(merged.map { it.key }).containsExactly("a#", "pod#one", "pod#two", "new#").inOrder()
+    }
+
+    @Test
+    fun `an undo leaves an entry that is queued again where it is now`() {
+        val before = listOf(entry("a"), entry("b"))
+
+        val merged = withPutBack(listOf(entry("b"), entry("a")), before, setOf("a#"))
+
+        assertThat(merged.map { it.key }).containsExactly("b#", "a#").inOrder()
+    }
 }

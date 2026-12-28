@@ -191,6 +191,18 @@ class SettingsBehaviourTest {
         assertThat(SettingsIndex.filter(entries, "smart rewind").map { it.id }).contains("resume-rewind")
     }
 
+    /** Up next shows the same switch, so the title is shared. The old title still finds it. */
+    @Test
+    fun `the queue download switch is found by its new title and by its old one`() {
+        val entries = declaredEntries(SettingsUiState())
+
+        assertThat(entries.single { it.id == "auto-download-queue" }.title)
+            .isEqualTo("Download queued items on Wi-Fi")
+        for (query in listOf("download what is queued", "download queued items", "unmetered", "up next download")) {
+            assertThat(SettingsIndex.filter(entries, query).map { it.id }).contains("auto-download-queue")
+        }
+    }
+
     @Test
     fun `with the rewind off, only its switch is left`() {
         val off = PlayerSettings().let { it.copy(resumeRewind = it.resumeRewind.copy(enabled = false)) }

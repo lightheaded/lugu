@@ -16,15 +16,24 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,9 +43,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +63,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -60,9 +72,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.lightheaded.lugu.core.download.DownloadStatus
 import io.github.lightheaded.lugu.core.model.formatLengthCompact
+import io.github.lightheaded.lugu.core.sync.DownloadSettings
 import io.github.lightheaded.lugu.core.sync.QueueItem
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * What plays after this.
@@ -70,6 +83,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The queue is the one list in the app the listener composes themselves, so it is the
  * one list that must not reorder itself: rows sit exactly where they were dropped, and
  * nothing is added or removed except by an explicit action or by playing through.
+ *
+ * A tap on a row opens its page and never plays. Somebody who wants to look at an entry,
+ * or to download it, must not lose what is playing now. Only the play button plays.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,26 +99,31 @@ fun QueueScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val undo by viewModel.undo.collectAsStateWithLifecycle()
-    val noticeMillis by viewModel.noticeMillis.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val downloadSettings by viewModel.downloadSettings.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     BackHandler(enabled = state.selectionActive) { viewModel.clearSelection() }
 
+    LaunchedEffect(message) {
+        val note = message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(note)
+        viewModel.dismissMessage()
+    }
+
     // The removal has already happened; this is the way back, offered for as long as the
-    // notice setting says and no longer. Letting it time out keeps the removal, which is
-    // what the tap asked for — the same shape as the player's position notices, because it
-    // is the same promise.
-    LaunchedEffect(undo, noticeMillis) {
+    // notice setting says and no longer. The view model keeps the time, because this effect
+    // ends when a page opens over the screen. When the time is up the offer goes to null,
+    // which ends this effect and takes the notice away.
+    LaunchedEffect(undo) {
         val pending = undo ?: return@LaunchedEffect
-        val result = withTimeoutOrNull(noticeMillis) {
-            snackbarHostState.showSnackbar(
-                message = pending.text,
-                actionLabel = "Undo",
-                withDismissAction = true,
-                duration = SnackbarDuration.Indefinite,
-            )
-        }
-        if (result == SnackbarResult.ActionPerformed) viewModel.undo() else viewModel.dismissUndo()
+        val result = snackbarHostState.showSnackbar(
+            message = pending.text,
+            actionLabel = "Undo",
+            withDismissAction = true,
+            duration = SnackbarDuration.Indefinite,
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.undo(pending) else viewModel.dismissUndo(pending)
     }
 
     Scaffold(
@@ -115,6 +136,12 @@ fun QueueScreen(
                     onClear = viewModel::clearSelection,
                     onSelectAll = viewModel::selectAll,
                     actions = listOf(
+                        SelectionAction(
+                            "Download",
+                            Icons.Default.Download,
+                            viewModel::downloadSelected,
+                            state.selectedIds.isNotEmpty(),
+                        ),
                         SelectionAction(
                             "Remove from queue",
                             Icons.Default.Delete,
@@ -143,32 +170,83 @@ fun QueueScreen(
             }
         },
     ) { padding ->
-        // Nothing at all until Room has answered: an empty list before then is not news.
-        if (!state.loaded) return@Scaffold
-        if (state.items.isEmpty()) {
-            Box(
-                Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "Nothing queued.\n\nAdd a book or an episode from its menu, and it plays " +
-                        "after the one that is playing.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            // Above the list and not in it: it does not scroll away, and a drag cannot
+            // count it as a row. There with an empty queue too, because that is a good
+            // moment to find it.
+            QueueDownloadSwitch(settings = downloadSettings, onChange = viewModel::setAutoDownloadQueue)
+            HorizontalDivider()
+            when {
+                // Nothing until Room has answered: an empty list before then is not news.
+                !state.loaded -> Unit
+
+                state.items.isEmpty() -> Box(
+                    Modifier.fillMaxWidth().weight(1f).padding(32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Nothing queued.\n\nAdd a book or an episode from its menu, and it plays " +
+                            "after the one that is playing.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                else -> ReorderableQueue(
+                    items = state.items,
+                    downloads = state.downloads,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    onOpen = { item ->
+                        when (queueRowOffers(item).tap) {
+                            QueueTap.EPISODE -> item.episodeId?.let { onOpenEpisode(item.libraryItemId, it) }
+                            QueueTap.ITEM -> onOpenItem(item.libraryItemId)
+                            QueueTap.NOTHING -> Unit
+                        }
+                    },
+                    onPlay = { onPlay(it.libraryItemId, it.episodeId) },
+                    onDownload = viewModel::download,
+                    onRemoveDownload = viewModel::removeDownload,
+                    onRemove = viewModel::remove,
+                    onMove = viewModel::move,
+                    selectionActive = state.selectionActive,
+                    selectedIds = state.selectedIds,
+                    onToggleSelection = viewModel::toggleSelection,
                 )
             }
-            return@Scaffold
         }
+    }
+}
 
-        ReorderableQueue(
-            items = state.items,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            onPlay = onPlay,
-            onRemove = viewModel::remove,
-            onMove = viewModel::move,
-            selectionActive = state.selectionActive,
-            selectedIds = state.selectedIds,
-            onToggleSelection = viewModel::toggleSelection,
+/** The queue rule's own switch, the same setting as in Settings → Downloads. */
+@Composable
+internal fun QueueDownloadSwitch(settings: DownloadSettings?, onChange: (Boolean) -> Unit) {
+    // The defaults until the store answers, so that the row has its height from the start.
+    val shown = settings ?: DownloadSettings()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = shown.autoDownloadQueue,
+                enabled = settings != null,
+                role = Role.Switch,
+                onValueChange = onChange,
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(DownloadSettings.AUTO_DOWNLOAD_QUEUE_TITLE, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                shown.autoDownloadQueueNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = shown.autoDownloadQueue,
+            onCheckedChange = null,
+            modifier = Modifier.minimumInteractiveComponentSize(),
         )
     }
 }
@@ -187,9 +265,13 @@ fun QueueScreen(
 @Composable
 private fun ReorderableQueue(
     items: List<QueueItem>,
+    downloads: Map<String, DownloadStatus>,
     selectionActive: Boolean,
     selectedIds: Set<String>,
-    onPlay: (String, String?) -> Unit,
+    onOpen: (QueueItem) -> Unit,
+    onPlay: (QueueItem) -> Unit,
+    onDownload: (QueueItem) -> Unit,
+    onRemoveDownload: (QueueItem) -> Unit,
     onRemove: (QueueItem) -> Unit,
     onMove: (Int, Int) -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -198,9 +280,12 @@ private fun ReorderableQueue(
     val listState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
 
-    // Keyed on the queue itself, so an external change (playing through, a removal)
-    // replaces the working copy — but never mid-drag, since nothing writes until release.
-    var order by remember(items) { mutableStateOf(items) }
+    // Keyed on what is queued and in which order, so an external change (playing through, a
+    // removal) replaces the working copy. Not on the items: a download that completes or a
+    // position that moves changes an item, and must not end a drag.
+    val queued = items.map { it.rowKey }
+    val byKey = items.associateBy { it.rowKey }
+    var order by remember(queued) { mutableStateOf(queued) }
     var dragFrom by remember { mutableStateOf<Int?>(null) }
     var dragTo by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -214,7 +299,7 @@ private fun ReorderableQueue(
     val dragging = if (selectionActive) {
         Modifier
     } else {
-        Modifier.pointerInput(items) {
+        Modifier.pointerInput(queued) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { offset ->
                     val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull {
@@ -251,7 +336,7 @@ private fun ReorderableQueue(
                     reset()
                 },
                 onDragCancel = {
-                    order = items
+                    order = queued
                     reset()
                 },
             )
@@ -266,7 +351,8 @@ private fun ReorderableQueue(
         // Wide enough for the largest ordinal in the list, so every row starts its title at
         // the same place.
         val widestOrdinal = "0".repeat(order.size.toString().length)
-        itemsIndexed(order, key = { _, it -> it.rowKey }) { index, item ->
+        itemsIndexed(order, key = { _, key -> key }) { index, key ->
+            val item = byKey[key] ?: return@itemsIndexed
             val isDragging = index == dragTo
             // TalkBack cannot drag, so each row also offers the moves one step at a time.
             val moves = if (selectionActive) {
@@ -281,11 +367,15 @@ private fun ReorderableQueue(
             }
             QueueRowView(
                 item = item,
+                download = downloads[key],
                 position = index + 1,
-                onPlay = {
-                    if (selectionActive) onToggleSelection(item.rowKey) else onPlay(item.libraryItemId, item.episodeId)
-                },
+                onTap = { if (selectionActive) onToggleSelection(key) else onOpen(item) },
+                onPlay = { onPlay(item) },
+                onDownload = { onDownload(item) },
+                onRemoveDownload = { onRemoveDownload(item) },
                 onRemove = { onRemove(item) },
+                onMoveUp = { onMove(index, index - 1) }.takeIf { index > 0 },
+                onMoveDown = { onMove(index, index + 1) }.takeIf { index < order.lastIndex },
                 modifier = Modifier
                     // The held row follows the finger through its own offset; a placement
                     // animation on it would pull it away from the finger at each swap.
@@ -296,18 +386,26 @@ private fun ReorderableQueue(
                 widestOrdinal = widestOrdinal,
                 isDragging = isDragging,
                 selectionActive = selectionActive,
-                isSelected = item.rowKey in selectedIds,
+                isSelected = key in selectedIds,
             )
         }
     }
 }
 
 @Composable
-private fun QueueRowView(
+internal fun QueueRowView(
     item: QueueItem,
+    download: DownloadStatus?,
     position: Int,
+    onTap: () -> Unit,
     onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onRemoveDownload: () -> Unit,
     onRemove: () -> Unit,
+    /** Null for the first row, which has no place above it. */
+    onMoveUp: (() -> Unit)?,
+    /** Null for the last row. */
+    onMoveDown: (() -> Unit)?,
     modifier: Modifier = Modifier,
     /** "Move up" and "Move down" for TalkBack, on the node it focuses. */
     moves: List<CustomAccessibilityAction> = emptyList(),
@@ -316,6 +414,12 @@ private fun QueueRowView(
     selectionActive: Boolean = false,
     isSelected: Boolean = false,
 ) {
+    val offers = queueRowOffers(item)
+    val tap = when {
+        selectionActive -> Modifier.clickable(onClickLabel = "Select", onClick = onTap)
+        offers.tap != QueueTap.NOTHING -> Modifier.clickable(onClickLabel = "Open", onClick = onTap)
+        else -> Modifier
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         tonalElevation = if (isDragging) 6.dp else 0.dp,
@@ -328,17 +432,26 @@ private fun QueueRowView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onPlay)
-                .semantics { customActions = moves }
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                .then(tap)
+                // Merged, so a row with no tap is still one node that holds the moves.
+                .semantics(mergeDescendants = true) { customActions = moves }
+                .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // The position gives way to the tick: both are the row's left-hand marker, and
             // while several rows are being picked out the ordinal is not what is being read.
             if (selectionActive) {
                 Checkbox(checked = isSelected, onCheckedChange = null)
             } else {
+                // The sign that rows can be held and moved. No words: TalkBack cannot drag,
+                // and it has the moves as actions of the row.
+                Icon(
+                    Icons.Default.DragHandle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
                 // An invisible copy of the widest number sets the width, so it follows the
                 // font size and no row shifts against the next.
                 Box(Modifier.widthIn(min = 20.dp), contentAlignment = Alignment.CenterEnd) {
@@ -360,7 +473,7 @@ private fun QueueRowView(
                 Text(
                     item.title.ifBlank { "Not in this library any more" },
                     style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -379,7 +492,8 @@ private fun QueueRowView(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (item.isDownloaded) {
+                    // Only while the controls are away: otherwise the download control says it.
+                    if (selectionActive && item.isDownloaded) {
                         Icon(
                             Icons.Default.DownloadDone,
                             contentDescription = "Downloaded",
@@ -389,19 +503,69 @@ private fun QueueRowView(
                     }
                 }
             }
-            // Both trailing controls are about one row, and neither means anything while
+            // The trailing controls are about one row, and none of them means anything while
             // the bar above is acting on several.
             if (!selectionActive) {
-                IconButton(onClick = onRemove) {
-                    Icon(Icons.Default.Close, contentDescription = "Remove from queue")
+                Row {
+                    if (offers.playAndDownload) {
+                        // The order of the episode rows: play, download, more.
+                        IconButton(onClick = onPlay, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = rowPlayDescription(item.title, isFinished = false),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        DownloadButton(
+                            download = download,
+                            onDownload = onDownload,
+                            onRemove = onRemoveDownload,
+                            compact = true,
+                        )
+                    }
+                    QueueRowMenu(onRemove = onRemove, onMoveUp = onMoveUp, onMoveDown = onMoveDown)
                 }
-                Icon(
-                    Icons.Default.DragHandle,
-                    contentDescription = "Long-press and drag to reorder",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
             }
+        }
+    }
+}
+
+/** What changes the queue itself: the two moves, one step at a time, and the removal. */
+@Composable
+private fun QueueRowMenu(onRemove: () -> Unit, onMoveUp: (() -> Unit)?, onMoveDown: (() -> Unit)?) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Default.MoreVert, contentDescription = "More")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Move up") },
+                enabled = onMoveUp != null,
+                onClick = {
+                    expanded = false
+                    onMoveUp?.invoke()
+                },
+                leadingIcon = { Icon(Icons.Default.KeyboardArrowUp, contentDescription = null) },
+            )
+            DropdownMenuItem(
+                text = { Text("Move down") },
+                enabled = onMoveDown != null,
+                onClick = {
+                    expanded = false
+                    onMoveDown?.invoke()
+                },
+                leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Remove from queue") },
+                onClick = {
+                    expanded = false
+                    onRemove()
+                },
+                leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
+            )
         }
     }
 }
