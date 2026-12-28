@@ -11,13 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -334,29 +327,17 @@ internal fun EpisodesPane(
 /** The bar of one podcast's page, with the same actions in the same order. */
 @Composable
 private fun EpisodesSelectionBar(chosen: List<AllEpisodesRow>, actions: EpisodeSelectionActions) {
-    val any = chosen.isNotEmpty()
-    val finishing = markFinishedTarget(chosen.map { it.row })
-
     SelectionBar(
         selectedCount = chosen.size,
         onClear = actions.onClear,
         onSelectAll = actions.onSelectAll,
-        actions = listOf(
-            SelectionAction(
-                if (finishing) "Mark as finished" else "Mark as not finished",
-                if (finishing) Icons.Default.DoneAll else Icons.Default.RemoveDone,
-                { actions.onSetFinished(finishing) },
-                any,
-            ),
-            SelectionAction("Download", Icons.Default.Download, actions.onDownload, any),
-            SelectionAction("Add to queue", Icons.AutoMirrored.Filled.PlaylistAdd, actions.onAddToQueue, any),
-            SelectionAction("Play next", Icons.AutoMirrored.Filled.PlaylistPlay, actions.onPlayNext, any),
-            SelectionAction(
-                "Remove download",
-                Icons.Default.Delete,
-                actions.onRemoveDownloads,
-                chosen.any { it.row.download != null },
-            ),
+        actions = selectionActions(
+            facts = episodeSelectionFacts(chosen.map { it.row }),
+            onSetFinished = actions.onSetFinished,
+            onDownload = actions.onDownload,
+            onAddToQueue = actions.onAddToQueue,
+            onPlayNext = actions.onPlayNext,
+            onRemoveDownloads = actions.onRemoveDownloads,
         ),
     )
 }

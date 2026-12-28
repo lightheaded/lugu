@@ -455,7 +455,7 @@ class AllEpisodesViewModel @Inject constructor(
     }
 
     fun removeSelectedDownloads() = onSelected { current, chosen ->
-        undos.removeDownloads(current, chosen.map { it.row })
+        undos.removeDownloads(current, chosen.mapNotNull { it.row.download?.toRemove() })
     }
 
     fun addSelectedToQueue() = onSelected { current, chosen ->

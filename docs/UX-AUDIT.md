@@ -244,9 +244,9 @@ Where: `LibraryViewModel.kt:180-185, 227-231` · `LibraryScreen.kt:320-398`
 
 Where: `LibraryScreen.kt:347-360` · `LibraryViewModel.kt:52, 60-68`
 
-### Long-press means select on two screens and nothing on three
+### ~~Long-press means select on two screens and nothing on three~~
 
-**Status 19 November.** Open, in [#26](https://github.com/lightheaded/lugu/issues/26).
+**Done 28 December** in `feat(library)` ([#26](https://github.com/lightheaded/lugu/issues/26)). A long press picks in the Library grid, the episode lists, Downloads with its queue, the author, series and narrator pages, and a collection. One bar holds the same actions in the same order. Home's shelves have no selection: a shelf is a short preview, its cards mix books and episodes, and "See all" opens the grid, which has one.
 
 **Severity: medium.**
 
@@ -294,7 +294,7 @@ Where: `HomeScreen.kt:96, 245` · `LibraryScreen.kt:168-172`
 
 ### Four icon-only selection actions, two of them near-twins
 
-**Status 19 November.** The finished pair is one toggle, and each action shows its name on a long press (`fix(library)`). No overflow menu.
+**Status 28 December.** The finished pair is one toggle, and each action shows its name on a long press (`fix(library)`). The bar holds at most four action icons. The rest are in a "More actions" menu with their names (`feat(library)`, [#26](https://github.com/lightheaded/lugu/issues/26)).
 
 **Severity: medium.**
 

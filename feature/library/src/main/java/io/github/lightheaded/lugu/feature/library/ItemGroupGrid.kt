@@ -201,6 +201,9 @@ internal fun ItemGroupContent(
     coverUrlFor: (String) -> String?,
     onOpenItem: (String) -> Unit,
     modifier: Modifier = Modifier,
+    selection: Selection = Selection(),
+    /** A long press on a card, and a tap while a selection runs. */
+    onToggleSelection: (String) -> Unit = {},
     /** Off on a narrator's own page, where the line would repeat the page's title. */
     showNarrator: Boolean = true,
     /** A line under one card, such as "Book 2" on a series page. */
@@ -252,7 +255,11 @@ internal fun ItemGroupContent(
                     ItemCard(
                         row = row,
                         coverUrl = coverUrlFor(row.item.id),
-                        onClick = { onOpenItem(row.item.id) },
+                        onClick = {
+                            if (selection.active) onToggleSelection(row.item.id) else onOpenItem(row.item.id)
+                        },
+                        isSelected = row.item.id in selection.ids,
+                        onLongClick = { onToggleSelection(row.item.id) },
                         narrator = if (showNarrator) narratorLine(row.item) else null,
                         reserveNarratorLine = anyNarrator,
                     )

@@ -15,23 +15,14 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -208,73 +198,6 @@ private fun SortMenu(options: List<SortOption>, selectedId: String, onSelected: 
                     },
                     modifier = Modifier.semantics { selected = isCurrent },
                 )
-            }
-        }
-    }
-}
-
-/** One thing that can be done to a selection. */
-data class SelectionAction(
-    val label: String,
-    val icon: ImageVector,
-    val onClick: () -> Unit,
-    val enabled: Boolean = true,
-)
-
-/**
- * The bar that appears once rows are selected.
- *
- * Selection is a property of a *list*, not of one screen: downloading eight episodes,
- * clearing five queue entries and marking three books finished are the same interaction
- * wearing three hats. This is that interaction, once.
- *
- * The count leads and the close button is on the left, where the back affordance lives —
- * getting out of selection mode has to be the easiest thing on the bar, because the most
- * common way into it is by accident.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SelectionBar(
-    selectedCount: Int,
-    onClear: () -> Unit,
-    actions: List<SelectionAction>,
-    modifier: Modifier = Modifier,
-    onSelectAll: (() -> Unit)? = null,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClear) {
-                Icon(Icons.Default.Close, contentDescription = "Leave selection")
-            }
-            Text(
-                "$selectedCount selected",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.weight(1f),
-            )
-            onSelectAll?.let {
-                IconButton(onClick = it) {
-                    Icon(Icons.Default.SelectAll, contentDescription = "Select all")
-                }
-            }
-            actions.forEach { action ->
-                // An icon alone does not say what it does; a long press shows the name.
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        TooltipAnchorPosition.Above,
-                    ),
-                    tooltip = { PlainTooltip { Text(action.label) } },
-                    state = rememberTooltipState(),
-                ) {
-                    IconButton(onClick = action.onClick, enabled = action.enabled) {
-                        Icon(action.icon, contentDescription = action.label)
-                    }
-                }
             }
         }
     }

@@ -3,7 +3,6 @@ package io.github.lightheaded.lugu.feature.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.github.lightheaded.lugu.core.db.DownloadEntity
 import io.github.lightheaded.lugu.core.db.DownloadSeriesPlace
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.download.DownloadRepository
@@ -21,6 +20,7 @@ import io.github.lightheaded.lugu.core.sync.DownloadSettings
 import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
+import io.github.lightheaded.lugu.core.sync.QueueRepository
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,7 +32,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -246,6 +245,9 @@ data class DownloadsUiState(
     val complete: List<DownloadStatus> get() = downloads.filter { it.isComplete }
     val failed: List<DownloadStatus> get() = downloads.filter { it.isFailed }
 
+    /** The picked rows of both sections, in the order on the screen. */
+    val selected: List<DownloadStatus> get() = (visibleQueue + visible).filter { it.rowKey in selectedIds }
+
     val fractionOfCap: Float
         get() = if (settings.storageCapBytes > 0) {
             (bytesUsed.toDouble() / settings.storageCapBytes).toFloat().coerceIn(0f, 1f)
@@ -254,24 +256,12 @@ data class DownloadsUiState(
         }
 }
 
-/**
- * A delete that has happened and can still be taken back.
- *
- * The rows have left every list already. Their files stay on disk until the notice closes,
- * so Undo puts each one back exactly as it was.
- */
-data class DownloadsUndo(
-    val text: String,
-    internal val snapshots: List<DownloadEntity>,
-    /** Whose rows these are, so the delete can still finish after the screen has gone. */
-    internal val account: ActiveAccount,
-)
-
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class DownloadsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val downloadRepository: DownloadRepository,
+    private val queueRepository: QueueRepository,
     private val libraryPrefs: LibraryPrefs,
     progressRepository: ProgressRepository,
     private val downloadPrefs: DownloadPrefs,
@@ -295,15 +285,16 @@ class DownloadsViewModel @Inject constructor(
 
     private val message = MutableStateFlow<String?>(null)
 
-    private val undoable = MutableStateFlow<DownloadsUndo?>(null)
+    private val undos = RowUndos(
+        viewModelScope,
+        authRepository,
+        downloadRepository,
+        progressRepository,
+        onMessage = { message.value = it },
+    )
 
-    /** The last delete, while it can still be taken back. */
-    val undo: StateFlow<DownloadsUndo?> = undoable
-
-    /** How long an Undo stays offered: the notice setting the player and the queue use. */
-    val noticeMillis: StateFlow<Long> = playbackPrefs.settings
-        .map { it.noticeSeconds.coerceAtLeast(1) * 1_000L }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 10_000L)
+    /** The last delete, cancel or finished mark, while it can still be taken back. */
+    internal val undo: StateFlow<RowUndo?> = undos.current
 
     private val selection = MutableStateFlow(Selection())
 
@@ -360,9 +351,11 @@ class DownloadsViewModel @Inject constructor(
             }
             val downloaded = base.downloads.filter { it.isComplete && shown(it) }
             val visible = ListControls.sortItems(downloaded, order) { facts.getValue(it.rowKey) }
-            val onScreen = picked.retaining(visible.map { it.rowKey })
+            val visibleQueue = base.queue.filter(::shown)
+            // Both sections: a picked row that completes moves down and stays picked.
+            val onScreen = picked.retaining((visibleQueue + visible).map { it.rowKey })
             base.copy(
-                visibleQueue = base.queue.filter(::shown),
+                visibleQueue = visibleQueue,
                 visible = visible,
                 query = search,
                 sort = order,
@@ -399,92 +392,75 @@ class DownloadsViewModel @Inject constructor(
     }
 
     fun selectAllVisible() {
-        selection.value = selection.value.selectAll(state.value.visible.map { it.rowKey })
+        selection.value = selection.value.selectAll(state.value.let { it.visibleQueue + it.visible }.map { it.rowKey })
     }
 
     fun clearSelection() {
         selection.value = selection.value.cleared()
     }
 
-    fun remove(status: DownloadStatus) {
-        viewModelScope.launch {
-            val current = authRepository.account() ?: return@launch
-            removeAll(current, listOf(status))
-        }
-    }
-
     /**
-     * Clearing space is the reason anyone opens this screen, and it is rarely one book.
+     * Clearing space is the reason anyone opens this screen. The delete happens at once and
+     * offers Undo, the same as the item page.
      *
-     * No confirmation: the delete happens at once and offers Undo, the same as the item
-     * page. The selection had to be made deliberately, and Undo covers the slip.
-     */
-    fun removeSelected() {
-        val chosen = state.value.visible.filter { it.rowKey in state.value.selectedIds }
-        if (chosen.isEmpty()) return
-        viewModelScope.launch {
-            val current = authRepository.account() ?: return@launch
-            removeAll(current, chosen)
-            clearSelection()
-        }
-    }
-
-    /**
      * A finished download is only marked for deletion, so Undo can put it back exactly; its
      * files go when the notice closes. A download in the queue is cancelled the same way:
      * Media3 stops it, its partial bytes stay until the notice closes, and Undo puts it back
      * in its old place in the queue, where it continues from those bytes.
      */
-    private suspend fun removeAll(current: ActiveAccount, chosen: List<DownloadStatus>) {
-        val snapshots = chosen.mapNotNull { status ->
-            if (status.isComplete) {
-                downloadRepository.deferDelete(current, status.libraryItemId, status.episodeId)
-            } else {
-                downloadRepository.deferCancel(current, status.libraryItemId, status.episodeId)
-            }
-        }
-        if (snapshots.isEmpty()) return
-        val cancelled = snapshots.none { it.state == DownloadState.COMPLETED }
-        // Only one Undo is on offer at a time. The older one closes now, and its files go.
-        // The swap comes first: an Undo tap on the old notice must not pass its
-        // compareAndSet while the files are being deleted, or it restores a row with none.
-        val offer = DownloadsUndo(
-            text = when {
-                snapshots.size == 1 && cancelled -> "Download cancelled"
-                snapshots.size == 1 -> "Download removed"
-                cancelled -> "Cancelled ${snapshots.size} downloads"
-                else -> "Removed ${snapshots.size} downloads"
-            },
-            snapshots = snapshots,
-            account = current,
-        )
-        val older = undoable.getAndUpdate { offer }
-        older?.let { finalize(it.account, it) }
-    }
-
-    /** Puts back every download the last delete took away. */
-    fun undo(pending: DownloadsUndo) {
-        if (!undoable.compareAndSet(pending, null)) return
+    fun remove(status: DownloadStatus) {
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
-            pending.snapshots.forEach { downloadRepository.restoreDeferred(current, it) }
+            undos.removeDownload(current, status.libraryItemId, status.episodeId, status)
         }
     }
 
-    /** The notice closed with no Undo, so the delete stands and the files go. */
-    fun dismissUndo(pending: DownloadsUndo) {
-        if (!undoable.compareAndSet(pending, null)) return
-        viewModelScope.launch { finalize(pending.account, pending) }
+    /** Clearing space is rarely one book. One Undo covers the whole selection. */
+    fun removeSelected() = onSelected { current, chosen ->
+        undos.removeDownloads(current, chosen.map { it.toRemove() })
     }
 
-    /** The screen closed inside the undo window: the delete stands, and the files go now. */
-    override fun onCleared() {
-        val pending = undoable.getAndUpdate { null } ?: return
-        downloadRepository.finalizeDeferredLater(pending.account, pending.snapshots)
+    /** One direction for the whole selection, as in every list, and one Undo for it. */
+    fun setSelectedFinished(isFinished: Boolean) = onSelected { current, chosen ->
+        undos.setFinished(
+            current,
+            chosen.map { RowToMark(it.libraryItemId, it.episodeId, it.durationSec) },
+            isFinished,
+        )
     }
 
-    private suspend fun finalize(current: ActiveAccount, pending: DownloadsUndo) {
-        pending.snapshots.forEach { downloadRepository.finalizeDeferred(current, it) }
+    fun addSelectedToQueue() = onSelected { current, chosen ->
+        chosen.forEach { queueRepository.addLast(current, it.libraryItemId, it.episodeId) }
+        message.value = "Added ${countOfRows(chosen.map { it.episodeId })} to the queue"
+    }
+
+    /** Added back to front, because each one goes to the head of the queue. */
+    fun playSelectedNext() = onSelected { current, chosen ->
+        chosen.reversed().forEach { queueRepository.addNext(current, it.libraryItemId, it.episodeId) }
+        message.value = "Playing ${countOfRows(chosen.map { it.episodeId })} next"
+    }
+
+    /** Runs [act] on the picked rows that are on screen, then leaves the selection. */
+    private fun onSelected(act: suspend (ActiveAccount, List<DownloadStatus>) -> Unit) {
+        val chosen = state.value.selected
+        if (chosen.isEmpty()) return
+        viewModelScope.launch {
+            val current = authRepository.account() ?: return@launch
+            act(current, chosen)
+            clearSelection()
+        }
+    }
+
+    internal fun undo(shown: RowUndo) = undos.undo(shown)
+
+    /** The listener closed the notice before its time was up. */
+    internal fun dismissUndo(shown: RowUndo) = undos.dismiss(shown)
+
+    /** The screen closed inside the undo window: the change stands, and the files go now. */
+    override fun onCleared() = undos.settleOnClose()
+
+    init {
+        viewModelScope.launch { undos.endOffersAfter(noticeMillisOf(playbackPrefs)) }
     }
 
     /** Pauses one item of the queue. The next item starts, and the bytes stay. */
@@ -598,3 +574,13 @@ class DownloadsViewModel @Inject constructor(
             )
         }
 }
+
+/** What the bar has to know about a selection of downloads. */
+internal fun downloadSelectionFacts(
+    chosen: List<DownloadStatus>,
+    progressByRow: Map<String, MediaProgress>,
+) = SelectionFacts(
+    canAct = chosen.isNotEmpty(),
+    finishing = chosen.isEmpty() || chosen.any { progressByRow[it.rowKey]?.isFinished != true },
+    canRemoveDownloads = chosen.isNotEmpty(),
+)

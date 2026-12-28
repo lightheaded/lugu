@@ -127,7 +127,7 @@ fun QueueScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (state.selectionActive) {
-                SelectionBar(
+                SelectionTopBar(
                     selectedCount = state.selectedIds.size,
                     onClear = viewModel::clearSelection,
                     onSelectAll = viewModel::selectAll,

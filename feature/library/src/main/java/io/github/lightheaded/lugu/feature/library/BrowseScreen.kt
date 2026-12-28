@@ -182,7 +182,6 @@ fun BrowseScreen(
  * was reached from would have to be learned separately. The same list controls as the grid
  * sit above it, and the page opens in series order.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowseGroupScreen(
     onBack: () -> Unit,
@@ -193,19 +192,17 @@ fun BrowseGroupScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val queryText by viewModel.queryText.collectAsStateWithLifecycle()
 
-    Scaffold(
+    val collections by viewModel.collections.collectAsStateWithLifecycle()
+
+    ItemGroupPage(
+        title = state.name,
+        onBack = onBack,
+        rows = state.rows,
+        selection = state.selection,
+        collections = collections,
+        batch = viewModel.batch,
         modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(state.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
-        },
-    ) { padding ->
+    ) { pageModifier ->
         BrowseGroupContent(
             state = state,
             queryText = queryText,
@@ -214,7 +211,8 @@ fun BrowseGroupScreen(
             onFilterSelected = viewModel::setFilter,
             coverUrlFor = { viewModel.coverUrl(it) },
             onOpenItem = onOpenItem,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = pageModifier,
+            onToggleSelection = viewModel.batch::toggle,
         )
     }
 }
@@ -230,6 +228,7 @@ internal fun BrowseGroupContent(
     coverUrlFor: (String) -> String?,
     onOpenItem: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleSelection: (String) -> Unit = {},
 ) {
     ItemGroupContent(
         rows = state.rows,
@@ -247,6 +246,8 @@ internal fun BrowseGroupContent(
         coverUrlFor = coverUrlFor,
         onOpenItem = onOpenItem,
         modifier = modifier,
+        selection = state.selection,
+        onToggleSelection = onToggleSelection,
         showNarrator = state.kind != BrowseKind.NARRATORS,
         // Only a series page numbers its entries, and it is the whole reason that page
         // exists.

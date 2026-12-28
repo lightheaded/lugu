@@ -3,7 +3,6 @@ package io.github.lightheaded.lugu.feature.library
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +24,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -41,7 +39,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -173,36 +170,24 @@ fun DownloadsScreen(
     // setting says. Letting it time out keeps the delete, and only then do the files go.
     // The same shape as the queue and the item page.
     val undo by viewModel.undo.collectAsStateWithLifecycle()
-    val noticeMillis by viewModel.noticeMillis.collectAsStateWithLifecycle()
-    LaunchedEffect(undo, noticeMillis) {
-        val pending = undo ?: return@LaunchedEffect
-        val result = withTimeoutOrNull(noticeMillis) {
-            snackbarHostState.showSnackbar(
-                message = pending.text,
-                actionLabel = "Undo",
-                withDismissAction = true,
-                duration = SnackbarDuration.Indefinite,
-            )
-        }
-        if (result == SnackbarResult.ActionPerformed) viewModel.undo(pending) else viewModel.dismissUndo(pending)
-    }
+    UndoNotice(undo, snackbarHostState, onUndo = viewModel::undo, onDismiss = viewModel::dismissUndo)
 
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (state.selectionActive) {
-                SelectionBar(
+                SelectionTopBar(
                     selectedCount = state.selectedIds.size,
                     onClear = viewModel::clearSelection,
                     onSelectAll = viewModel::selectAllVisible,
-                    actions = listOf(
-                        SelectionAction(
-                            "Delete",
-                            Icons.Default.Delete,
-                            viewModel::removeSelected,
-                            state.selectedIds.isNotEmpty(),
-                        ),
+                    // No "Download": every row is a download already.
+                    actions = selectionActions(
+                        facts = downloadSelectionFacts(state.selected, state.progressByRow),
+                        onSetFinished = viewModel::setSelectedFinished,
+                        onAddToQueue = viewModel::addSelectedToQueue,
+                        onPlayNext = viewModel::playSelectedNext,
+                        onRemoveDownloads = viewModel::removeSelected,
                     ),
                 )
             } else {
@@ -275,6 +260,7 @@ fun DownloadsScreen(
                 onCancel = viewModel::cancel,
                 onExplain = viewModel::explain,
                 onMove = viewModel::moveInQueue,
+                onToggle = { viewModel.toggleSelection(it.rowKey) },
             )
 
             if (state.visibleQueue.isNotEmpty() || state.queue.isNotEmpty()) {
@@ -352,7 +338,6 @@ fun DownloadsScreen(
  * The words are cut to fit by `shortenFailure`, and the whole message goes to the screen's
  * message channel, which a tap on the row opens. `failureOf` holds the reasons for both.
  */
-@OptIn(ExperimentalFoundationApi::class)
 /**
  * One row of the downloads list.
  *
@@ -360,6 +345,7 @@ fun DownloadsScreen(
  * promises that a failure changes no height, and only a measurement of the real row proves
  * that promise.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DownloadRowView(
     download: DownloadStatus,
@@ -587,6 +573,7 @@ private fun LazyListScope.queueSection(
     onCancel: (DownloadStatus) -> Unit,
     onExplain: (DownloadStatus) -> Unit,
     onMove: (fromKey: String, toKey: String) -> Unit,
+    onToggle: (DownloadStatus) -> Unit,
 ) {
     if (state.visibleQueue.isEmpty()) return
     item(key = "queue-header") {
@@ -603,6 +590,9 @@ private fun LazyListScope.queueSection(
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
             credit = downloadCredit(download, state.narrators),
+            selectionActive = state.selectionActive,
+            isSelected = download.rowKey in state.selectedIds,
+            onToggle = { onToggle(download) },
             modifier = Modifier.animateItem(),
         )
     }
@@ -636,6 +626,9 @@ private fun LazyListScope.queueSection(
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
             credit = downloadCredit(download, state.narrators),
+            selectionActive = state.selectionActive,
+            isSelected = download.rowKey in state.selectedIds,
+            onToggle = { onToggle(download) },
             handle = { QueueDragHandle(download, live, drag, onMove) },
             moves = moves,
             isDragging = isDragging,
@@ -717,10 +710,12 @@ internal fun SectionHeader(title: String, count: Int, modifier: Modifier = Modif
  * writes its first sentence in the error colour, and a tap reads the rest, as below.
  *
  * The controls act on this row only: pause or resume (retry for a failed row), and cancel,
- * which offers Undo. A row that waits its turn also has a handle to drag.
+ * which offers Undo. A row that waits its turn also has a handle to drag. The drag starts on
+ * the handle only, so a long press on the row picks it, as in every list.
  *
  * `internal` so that the screenshot test can draw each state.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DownloadQueueRowView(
     download: DownloadStatus,
@@ -736,22 +731,34 @@ internal fun DownloadQueueRowView(
     isDragging: Boolean = false,
     /** The author and the narrator, as on a downloaded row. */
     credit: String? = downloadCredit(download, emptyMap()),
+    selectionActive: Boolean = false,
+    isSelected: Boolean = false,
+    onToggle: () -> Unit = {},
 ) {
     val failure = if (download.isFailed) failureOf(download.error) else null
-    val explains = failure?.hasMore == true
+    val explains = !selectionActive && failure?.hasMore == true
     Surface(
         modifier = modifier.fillMaxWidth(),
         tonalElevation = if (isDragging) 6.dp else 0.dp,
-        color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+        color = when {
+            isDragging -> MaterialTheme.colorScheme.surfaceVariant
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surface
+        },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
+                .combinedClickable(
                     onClickLabel = if (explains) "Read why the download failed" else null,
-                    onClick = if (explains) onExplain else onOpen,
+                    onLongClick = onToggle,
+                    onClick = when {
+                        selectionActive -> onToggle
+                        explains -> onExplain
+                        else -> onOpen
+                    },
                 )
-                .semantics { customActions = moves }
+                .semantics { customActions = if (selectionActive) emptyList() else moves }
                 .then(if (failure != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
                 .padding(start = 24.dp, end = if (handle != null) 4.dp else 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -790,21 +797,25 @@ internal fun DownloadQueueRowView(
                     }
                 }
             }
-            when {
-                download.isFailed -> IconButton(onClick = onRetry, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Retry download", tint = MaterialTheme.colorScheme.error)
+            if (selectionActive) {
+                Checkbox(checked = isSelected, onCheckedChange = null)
+            } else {
+                when {
+                    download.isFailed -> IconButton(onClick = onRetry, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Retry download", tint = MaterialTheme.colorScheme.error)
+                    }
+                    download.isPaused -> IconButton(onClick = onResume, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Resume download")
+                    }
+                    else -> IconButton(onClick = onPause, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.Pause, contentDescription = "Pause download")
+                    }
                 }
-                download.isPaused -> IconButton(onClick = onResume, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Resume download")
+                IconButton(onClick = onCancel, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Cancel download")
                 }
-                else -> IconButton(onClick = onPause, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.Pause, contentDescription = "Pause download")
-                }
+                handle?.invoke()
             }
-            IconButton(onClick = onCancel, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Close, contentDescription = "Cancel download")
-            }
-            handle?.invoke()
         }
     }
 }

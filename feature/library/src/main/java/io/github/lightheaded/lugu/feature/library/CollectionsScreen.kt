@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -186,7 +185,6 @@ private fun CollectionsList(
  * The other orders change only the view on this phone. The app cannot save an order back
  * to the server, so none of them claims to.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CollectionScreen(
     onBack: () -> Unit,
@@ -197,19 +195,17 @@ fun CollectionScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val queryText by viewModel.queryText.collectAsStateWithLifecycle()
 
-    Scaffold(
+    val collections by viewModel.collections.collectAsStateWithLifecycle()
+
+    ItemGroupPage(
+        title = state.name,
+        onBack = onBack,
+        rows = state.rows,
+        selection = state.selection,
+        collections = collections,
+        batch = viewModel.batch,
         modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(state.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
-        },
-    ) { padding ->
+    ) { pageModifier ->
         CollectionContent(
             state = state,
             queryText = queryText,
@@ -218,7 +214,8 @@ fun CollectionScreen(
             onFilterSelected = viewModel::setFilter,
             coverUrlFor = { viewModel.coverUrl(it) },
             onOpenItem = onOpenItem,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = pageModifier,
+            onToggleSelection = viewModel.batch::toggle,
         )
     }
 }
@@ -234,6 +231,7 @@ internal fun CollectionContent(
     coverUrlFor: (String) -> String?,
     onOpenItem: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleSelection: (String) -> Unit = {},
 ) {
     ItemGroupContent(
         rows = state.rows,
@@ -251,5 +249,7 @@ internal fun CollectionContent(
         coverUrlFor = coverUrlFor,
         onOpenItem = onOpenItem,
         modifier = modifier,
+        selection = state.selection,
+        onToggleSelection = onToggleSelection,
     )
 }

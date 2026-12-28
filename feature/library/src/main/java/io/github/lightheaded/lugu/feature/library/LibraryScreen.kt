@@ -25,12 +25,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LibraryAdd
-import androidx.compose.material.icons.filled.RemoveDone
-import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +50,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListFilter
-import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.ui.StatusStrip
 import kotlinx.coroutines.delay
@@ -141,8 +134,8 @@ fun LibraryScreen(
 
     // One host for the tab: the grid and the episodes never show two snackbars at once.
     val snackbarHostState = remember { SnackbarHostState() }
-    val pendingUndo by viewModel.undo.collectAsStateWithLifecycle()
-    UndoNotice(pendingUndo, snackbarHostState, onUndo = viewModel::undo, onDismiss = viewModel::dismissUndo)
+    val pendingUndo by viewModel.batch.undo.collectAsStateWithLifecycle()
+    UndoNotice(pendingUndo, snackbarHostState, onUndo = viewModel.batch::undo, onDismiss = viewModel.batch::dismissUndo)
 
     LibraryContent(
         state = state,
@@ -161,11 +154,13 @@ fun LibraryScreen(
             onToggle = viewModel::toggleSelection,
             onClear = viewModel::clearSelection,
             onSelectAll = viewModel::selectAllVisible,
-            onDownload = viewModel::downloadSelected,
-            onAddToQueue = viewModel::addSelectedToQueue,
-            onSetFinished = viewModel::setSelectedFinished,
+            onDownload = viewModel.batch::download,
+            onAddToQueue = viewModel.batch::addToQueue,
+            onSetFinished = viewModel.batch::setFinished,
+            onPlayNext = viewModel.batch::playNext,
+            onRemoveDownloads = viewModel.batch::removeDownloads,
             onAddToCollection = viewModel::addSelectedToCollection,
-            onCollectionPickerOpened = viewModel::refreshCollections,
+            onCollectionPickerOpened = viewModel.batch::refreshCollections,
         ),
         onOpenItem = onOpenItem,
         onBrowse = onBrowse,
@@ -222,6 +217,8 @@ internal data class LibrarySelectionActions(
     val onDownload: () -> Unit,
     val onAddToQueue: () -> Unit,
     val onSetFinished: (Boolean) -> Unit,
+    val onPlayNext: () -> Unit = {},
+    val onRemoveDownloads: () -> Unit = {},
     /** Puts the selection into the collection with this id. */
     val onAddToCollection: (collectionId: String) -> Unit = {},
     /** The picker has opened, which is the moment to ask the server for its collections. */
@@ -276,11 +273,6 @@ internal fun LibraryContent(
     // Not saveable, like the item page's collections dialog: it lists what Room holds now,
     // and a rotation that closes it loses nothing but a tap.
     var showCollectionPicker by remember { mutableStateOf(false) }
-    // The collections pull is the heaviest request the app makes, so it is tied to opening
-    // the picker rather than to entering selection mode.
-    LaunchedEffect(showCollectionPicker) {
-        if (showCollectionPicker) selection.onCollectionPickerOpened()
-    }
     // A picker left open after the selection has gone would add nothing to somewhere.
     LaunchedEffect(state.selectionActive) {
         if (!state.selectionActive) showCollectionPicker = false
@@ -334,14 +326,12 @@ internal fun LibraryContent(
         LibraryChips(state, controls.onSelectLibrary)
 
         if (state.selectionActive) {
-            LibrarySelectionBar(
-                selected = state.items.filter { it.item.id in state.selectedIds },
-                // A podcast library never has collections: the server holds books only in
-                // them. The button greys out there instead of going away, so the bar does
-                // not change shape between libraries.
-                canAddToCollection = !state.isPodcastLibrary,
-                onOpenCollectionPicker = { showCollectionPicker = true },
-                actions = selection,
+            val selected = state.items.filter { it.item.id in state.selectedIds }
+            SelectionBar(
+                selectedCount = selected.size,
+                onClear = selection.onClear,
+                onSelectAll = selection.onSelectAll,
+                actions = itemSelectionActions(selected, selection) { showCollectionPicker = true },
             )
         } else {
             BrowseLinks(
@@ -486,17 +476,7 @@ internal fun LibraryContent(
     }
 
     if (showCollectionPicker) {
-        CollectionPickerDialog(
-            collections = state.collections,
-            title = "Add to collection",
-            showTicks = false,
-            dismissLabel = "Cancel",
-            onPick = { choice ->
-                showCollectionPicker = false
-                selection.onAddToCollection(choice.id)
-            },
-            onDismiss = { showCollectionPicker = false },
-        )
+        SelectionCollectionPicker(state.collections, selection, onDismiss = { showCollectionPicker = false })
     }
 }
 
@@ -649,69 +629,6 @@ private fun BrowseLinks(
         }
     }
 }
-
-/**
- * What is worth doing to a handful of books at once.
- *
- * Marking is one button rather than two, as on the episode list, and for the same reason:
- * the bar holds a close button, select-all and four actions, and a fifth action leaves the
- * count no room on a narrow phone. Which way the button marks is decided by
- * [markBooksFinishedTarget], so it is never a button that does nothing.
- *
- * "Add to collection" opens a picker rather than acting at once, because it needs a target.
- * It asks for no confirmation: it removes nothing, and a book added by mistake comes out
- * again from the item page.
- */
-@Composable
-private fun LibrarySelectionBar(
-    selected: List<LibraryRow>,
-    canAddToCollection: Boolean,
-    onOpenCollectionPicker: () -> Unit,
-    actions: LibrarySelectionActions,
-) {
-    val any = selected.isNotEmpty()
-    val finishing = markBooksFinishedTarget(selected)
-
-    SelectionBar(
-        selectedCount = selected.size,
-        onClear = actions.onClear,
-        onSelectAll = actions.onSelectAll,
-        actions = listOf(
-            SelectionAction("Download", Icons.Default.Download, actions.onDownload, any),
-            SelectionAction(
-                "Add to queue",
-                Icons.AutoMirrored.Filled.PlaylistAdd,
-                actions.onAddToQueue,
-                any,
-            ),
-            SelectionAction(
-                "Add to collection",
-                Icons.Default.LibraryAdd,
-                onOpenCollectionPicker,
-                any && canAddToCollection,
-            ),
-            SelectionAction(
-                if (finishing) "Mark as finished" else "Mark as not finished",
-                if (finishing) Icons.Default.TaskAlt else Icons.Default.RemoveDone,
-                { actions.onSetFinished(finishing) },
-                // A podcast has no progress of its own to mark, only its episodes have.
-                selected.any { it.item.mediaType == MediaType.BOOK },
-            ),
-        ),
-    )
-}
-
-/**
- * Whether the bar's one marking action should finish the picked books or un-finish them.
- *
- * The rule of the episode list's [markFinishedTarget]: finishing is the offer unless every
- * book picked is already finished, the only selection where it would do nothing. An empty
- * selection reads as finishing too, because the button is disabled there, and a disabled
- * "Mark as not finished" invites the wrong guess. A podcast row is never finished (see
- * [LibraryRow.isFinished]), so a selection with one in it offers finishing.
- */
-internal fun markBooksFinishedTarget(rows: List<LibraryRow>): Boolean =
-    rows.isEmpty() || rows.any { !it.isFinished }
 
 /**
  * The text the rail indexes this row by.

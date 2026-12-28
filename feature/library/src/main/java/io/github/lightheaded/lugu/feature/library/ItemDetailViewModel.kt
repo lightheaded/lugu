@@ -93,7 +93,7 @@ data class EpisodeRow(
  * throw someone out of the mode the moment they unpicked their last row. Leaving is
  * therefore always an explicit act.
  */
-internal data class Selection(
+data class Selection(
     val active: Boolean = false,
     val ids: Set<String> = emptySet(),
 ) {

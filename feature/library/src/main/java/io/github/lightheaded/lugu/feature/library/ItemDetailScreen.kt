@@ -458,50 +458,32 @@ private fun CollectionMembershipDialog(
     )
 }
 
-/**
- * The actions worth offering on a handful of episodes at once.
- *
- * Remove download is present but disabled unless something in the selection is actually
- * on the phone: hiding it instead would make the bar's contents shift about between
- * selections, and a control that moves is harder to aim at than one that greys out.
- *
- * Marking is one button rather than two, because a bar of six equal icons is a bar nobody
- * reads. Which of the two it offers is decided by [markFinishedTarget].
- */
+/** What can be done to a handful of episodes at once, in the place of the top bar. */
 @Composable
 private fun EpisodeSelectionBar(state: ItemDetailUiState, viewModel: ItemDetailViewModel) {
     val chosen = state.episodes.filter { it.episode.id in state.selectedIds }
-    val any = chosen.isNotEmpty()
-    val finishing = markFinishedTarget(chosen)
 
-    SelectionBar(
+    SelectionTopBar(
         selectedCount = chosen.size,
         onClear = viewModel::clearSelection,
         onSelectAll = viewModel::selectAllVisible,
-        actions = listOf(
-            SelectionAction(
-                if (finishing) "Mark as finished" else "Mark as not finished",
-                if (finishing) Icons.Default.DoneAll else Icons.Default.RemoveDone,
-                { viewModel.setSelectedFinished(finishing) },
-                any,
-            ),
-            SelectionAction("Download", Icons.Default.Download, viewModel::downloadSelected, any),
-            SelectionAction(
-                "Add to queue",
-                Icons.AutoMirrored.Filled.PlaylistAdd,
-                viewModel::addSelectedToQueue,
-                any,
-            ),
-            SelectionAction("Play next", Icons.AutoMirrored.Default.PlaylistPlay, viewModel::playSelectedNext, any),
-            SelectionAction(
-                "Remove download",
-                Icons.Default.Delete,
-                viewModel::removeSelectedDownloads,
-                chosen.any { it.download != null },
-            ),
+        actions = selectionActions(
+            facts = episodeSelectionFacts(chosen),
+            onSetFinished = viewModel::setSelectedFinished,
+            onDownload = viewModel::downloadSelected,
+            onAddToQueue = viewModel::addSelectedToQueue,
+            onPlayNext = viewModel::playSelectedNext,
+            onRemoveDownloads = viewModel::removeSelectedDownloads,
         ),
     )
 }
+
+/** What the bar has to know about a selection of episodes. */
+internal fun episodeSelectionFacts(chosen: List<EpisodeRow>) = SelectionFacts(
+    canAct = chosen.isNotEmpty(),
+    finishing = markFinishedTarget(chosen),
+    canRemoveDownloads = chosen.any { it.download != null },
+)
 
 /**
  * One episode, told well enough to choose between it and the next one.

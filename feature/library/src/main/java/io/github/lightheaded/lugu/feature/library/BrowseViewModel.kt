@@ -19,6 +19,9 @@ import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.LibraryRepository
+import io.github.lightheaded.lugu.core.sync.CollectionRepository
+import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
+import io.github.lightheaded.lugu.core.sync.QueueRepository
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
 import io.github.lightheaded.lugu.core.sync.defaultGroupSort
 import javax.inject.Inject
@@ -170,7 +173,11 @@ data class BrowseGroupUiState(
     val hints: Map<String, String> = emptyMap(),
     /** False only until the first emission, so an empty page does not flash "nothing here". */
     val loaded: Boolean = false,
-)
+    /** The picked rows that are on screen. */
+    val selection: Selection = Selection(),
+) {
+    val selected: List<LibraryRow> get() = rows.filter { it.item.id in selection.ids }
+}
 
 /**
  * Everything by one author, in one series, or read by one narrator.
@@ -183,11 +190,14 @@ data class BrowseGroupUiState(
 @HiltViewModel
 class BrowseGroupViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    authRepository: AuthRepository,
+    private val authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
     private val progressRepository: ProgressRepository,
     private val downloadRepository: DownloadRepository,
+    private val queueRepository: QueueRepository,
+    private val collectionRepository: CollectionRepository,
     private val libraryPrefs: LibraryPrefs,
+    playbackPrefs: PlaybackPrefs,
 ) : ViewModel() {
 
     private val kind: BrowseKind = BrowseKind.fromId(savedStateHandle["kind"])
@@ -213,6 +223,17 @@ class BrowseGroupViewModel @Inject constructor(
      * thread, and a text field fed from an async copy drops keystrokes.
      */
     internal val queryText: StateFlow<String> = query
+
+    /** The page's selection and its actions, the same as in the Library grid. */
+    internal val batch = ItemBatch(
+        viewModelScope,
+        authRepository,
+        progressRepository,
+        downloadRepository,
+        queueRepository,
+        collectionRepository,
+        chosenRows = { state.value.selected },
+    )
 
     private val account: StateFlow<ActiveAccount?> =
         authRepository.observeAccount().stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -246,19 +267,21 @@ class BrowseGroupViewModel @Inject constructor(
         }
 
     val state: StateFlow<BrowseGroupUiState> =
-        combine(mirrored, query, libraryPrefs.settings) { answer, search, settings ->
+        combine(mirrored, query, libraryPrefs.settings, batch.selection) { answer, search, settings, picked ->
             val all = answer?.rows.orEmpty()
             val lastPlayed = answer?.lastPlayed.orEmpty()
             // Before the answer, assume books, so the chip does not flicker to "Title".
             val hasBooks = answer == null || all.any { it.item.mediaType == MediaType.BOOK }
             val sort = effectiveGroupSort(settings.groupSort(kind), hasBooks)
             val filter = settings.groupFilter(kind)
+            val rows = shapeItemGroup(all, sort, filter, search) { index, row ->
+                groupPageFacts(kind, name, index, row, lastPlayed[row.item.id] ?: 0L)
+            }
             BrowseGroupUiState(
                 kind = kind,
                 name = name,
-                rows = shapeItemGroup(all, sort, filter, search) { index, row ->
-                    groupPageFacts(kind, name, index, row, lastPlayed[row.item.id] ?: 0L)
-                },
+                rows = rows,
+                selection = picked.retaining(rows.map { it.item.id }),
                 total = all.size,
                 query = search,
                 sort = sort,
@@ -280,6 +303,11 @@ class BrowseGroupViewModel @Inject constructor(
                 BrowseGroupUiState(kind = kind, name = name),
             )
 
+    /** The collections that can take the picked books. */
+    internal val collections: StateFlow<List<CollectionChoice>> =
+        batch.collectionsOf(account, state.map { collectionLibraryOf(it.selected) })
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     fun setQuery(value: String) {
         query.value = value
     }
@@ -295,4 +323,10 @@ class BrowseGroupViewModel @Inject constructor(
     /** Plain server URLs; the shared OkHttp interceptor attaches auth for Coil. */
     fun coverUrl(itemId: String, width: Int = 400): String? =
         account.value?.let { "${it.baseUrl}/api/items/$itemId/cover?width=$width" }
+
+    init {
+        viewModelScope.launch { batch.endOffersAfter(noticeMillisOf(playbackPrefs)) }
+    }
+
+    override fun onCleared() = batch.settleOnClose()
 }

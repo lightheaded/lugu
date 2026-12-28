@@ -170,16 +170,17 @@ class LibraryViewModel @Inject constructor(
     private val error = MutableStateFlow<String?>(null)
     private val message = MutableStateFlow<String?>(null)
 
-    private val undos = RowUndos(
+    /** The grid's selection and its actions, the same as on every other grid of items. */
+    internal val batch = ItemBatch(
         viewModelScope,
         authRepository,
-        downloadRepository,
         progressRepository,
-        onMessage = { message.value = it },
+        downloadRepository,
+        queueRepository,
+        collectionRepository,
+        message,
+        chosenRows = ::selectedRows,
     )
-
-    /** The last change to the grid's rows that can be taken back, while it still can. */
-    internal val undo: StateFlow<RowUndo?> = undos.current
 
     /**
      * True once a library sync has ended, with or without an answer.
@@ -196,11 +197,6 @@ class LibraryViewModel @Inject constructor(
     // would be reset to null after that sync had stored itself here.
     /** The newest sync. Only it may say that syncing has ended. */
     private var syncJob: Job? = null
-
-    // The same reducer the episode list uses. Selection is a property of a list rather than
-    // of a screen, and a second implementation here is how two lists end up disagreeing
-    // about what select-all means.
-    private val selection = MutableStateFlow(Selection())
 
     // The shared flows below hold no made-up first value. The grid's state is built from
     // them, so that its first emission is what Room and the preferences really hold, and
@@ -277,20 +273,8 @@ class LibraryViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /**
-     * Read from Room only. Opening the picker is what asks the server, through
-     * [refreshCollections], because the listing is the heaviest request the app makes.
-     */
     private val collections: StateFlow<List<CollectionChoice>> =
-        combine(account, selectedLibraryId) { current, libraryId -> current to libraryId }
-            .flatMapLatest { (current, libraryId) ->
-                if (current == null || libraryId == null) {
-                    flowOf(emptyList())
-                } else {
-                    collectionRepository.observeCollections(current, libraryId)
-                        .map { collectionChoices(it, membership = emptySet()) }
-                }
-            }
+        batch.collectionsOf(account, selectedLibraryId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
@@ -335,7 +319,7 @@ class LibraryViewModel @Inject constructor(
             Extras(text, isSyncing, pulled, note, err)
         },
         message,
-        selection,
+        batch.selection,
         collections,
         librariesChecked,
     ) { base, note, picked, choices, checked ->
@@ -485,7 +469,7 @@ class LibraryViewModel @Inject constructor(
         }
         // The time of an Undo runs here and not in the screen: the tab can leave the screen
         // with an Undo on offer.
-        viewModelScope.launch { undos.endOffersAfter(noticeMillisOf(playbackPrefs)) }
+        viewModelScope.launch { batch.endOffersAfter(noticeMillisOf(playbackPrefs)) }
         refresh()
     }
 
@@ -563,140 +547,26 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { libraryPrefs.setItemFilter(filter) }
     }
 
-    fun toggleSelection(itemId: String) {
-        selection.value = selection.value.toggle(itemId)
-    }
+    fun toggleSelection(itemId: String) = batch.toggle(itemId)
 
-    fun selectAllVisible() {
-        selection.value = selection.value.selectAll(state.value.items.map { it.item.id })
-    }
+    fun selectAllVisible() = batch.selectAll(state.value.items)
 
-    fun clearSelection() {
-        selection.value = selection.value.cleared()
-    }
-
-    internal fun undo(shown: RowUndo) = undos.undo(shown)
-
-    /** The listener closed the notice before its time was up. */
-    internal fun dismissUndo(shown: RowUndo) = undos.dismiss(shown)
+    fun clearSelection() = batch.clear()
 
     override fun onCleared() {
-        undos.settleOnClose()
+        batch.settleOnClose()
     }
 
     fun dismissMessage() {
         message.value = null
     }
 
-    /**
-     * The point of picking eight books is not pressing download eight times.
-     *
-     * Only the first refusal is reported. The storage cap is the usual reason a batch
-     * stops, and once it is reached every remaining book gives the same answer — eight
-     * identical messages say nothing the first one did not.
-     */
-    fun downloadSelected() {
-        val chosen = selectedRows()
-        if (chosen.isEmpty()) return
-        viewModelScope.launch {
-            val current = authRepository.account() ?: return@launch
-            var refusal: String? = null
-            var waiting: String? = null
-            chosen.forEach { row ->
-                downloadRepository.download(current, row.item.id, null)
-                    .onSuccess { outcome -> waiting = waiting ?: queuedNote(outcome) }
-                    .onFailure { failure -> refusal = refusal ?: actionFailureText(failure, "Could not start the download") }
-            }
-            message.value = refusal ?: waiting ?: "Downloading ${countOf(chosen.size)}"
-            clearSelection()
-        }
-    }
-
-    fun addSelectedToQueue() {
-        val chosen = selectedRows()
-        if (chosen.isEmpty()) return
-        viewModelScope.launch {
-            val current = authRepository.account() ?: return@launch
-            chosen.forEach { queueRepository.addLast(current, it.item.id, null) }
-            message.value = "Added ${countOf(chosen.size)} to the queue"
-            clearSelection()
-        }
-    }
-
-    /**
-     * Marks the selection finished, or takes the mark off again.
-     *
-     * Un-finishing resets the position to the start rather than leaving it at the end,
-     * which is what the server's own web client does: "not finished" there means the book
-     * is waiting to be listened to, not parked one second from the last page.
-     *
-     * The item's own duration is the fallback because a book nobody has opened has no
-     * progress row to read one from, and a finished position of zero seconds would sync a
-     * completion the server then computes as nought per cent.
-     *
-     * One Undo covers the whole selection, and puts each position back too. A book that was
-     * played or synced since keeps its newer state. A podcast is left out: it has no
-     * progress of its own, only its episodes have.
-     */
-    fun setSelectedFinished(isFinished: Boolean) {
-        val chosen = selectedRows().filter { it.item.mediaType == MediaType.BOOK }
-        if (chosen.isEmpty()) return
-        viewModelScope.launch {
-            val current = authRepository.account() ?: return@launch
-            undos.setFinished(current, chosen.map { RowToMark(it.item.id, null, it.item.durationSec) }, isFinished)
-            clearSelection()
-        }
-    }
-
-    /**
-     * Re-mirrors the collections behind the picker.
-     *
-     * Called when the picker opens, as on the item page, and rate-limited by the repository
-     * to one pass in five minutes. A failure says nothing: the picker still renders from
-     * Room, and an add that the server refuses reports its own reason.
-     */
-    fun refreshCollections() {
-        viewModelScope.launch {
-            val current = authRepository.account() ?: return@launch
-            collectionRepository.sync(current)
-        }
-    }
-
-    /**
-     * Puts the selected books into one collection, in one request.
-     *
-     * Nothing is shown before the server answers, for the reason the item page gives: a
-     * collection is shared, and a change that appeared here and then failed would be a lie
-     * about a list other people read. Offline, the repository refuses at once with a reason,
-     * and nothing is queued.
-     *
-     * The selection stays when the add fails, so the same books can be sent again once the
-     * server is back. It clears on success, like every other action on the bar.
-     */
-    fun addSelectedToCollection(collectionId: String) {
-        val plan = collectionAddPlan(selectedRows())
-        if (plan.bookIds.isEmpty()) {
-            if (plan.skippedPodcasts > 0) message.value = COLLECTIONS_HOLD_BOOKS
-            return
-        }
-        val name = state.value.collections.firstOrNull { it.id == collectionId }?.name
-        viewModelScope.launch {
-            val current = authRepository.account() ?: return@launch
-            collectionRepository.addAll(current, collectionId, plan.bookIds).fold(
-                onSuccess = { held ->
-                    message.value = collectionBatchLine(name, plan, held)
-                    clearSelection()
-                },
-                onFailure = { message.value = actionFailureText(it, "Could not change the collection") },
-            )
-        }
-    }
+    fun addSelectedToCollection(collectionId: String) =
+        batch.addToCollection(collectionId, state.value.collections.firstOrNull { it.id == collectionId }?.name)
 
     /** Read from the visible list, so a filtered-out row can never be acted on unseen. */
     private fun selectedRows(): List<LibraryRow> =
         state.value.items.filter { it.item.id in state.value.selectedIds }
-
-    private fun countOf(size: Int): String = if (size == 1) "1 item" else "$size items"
 
     /**
      * Re-mirrors from the server. The UI never waits on this: everything on screen is
@@ -880,9 +750,9 @@ internal fun collectionBatchLine(name: String?, plan: CollectionAddPlan, held: I
     val target = name?.takeIf { it.isNotBlank() } ?: "the collection"
     val sent = plan.bookIds.size
     val added = if (held >= sent) {
-        "Added ${booksOf(sent)} to $target"
+        "Added ${countOfBooks(sent)} to $target"
     } else {
-        "Added $held of ${booksOf(sent)} to $target"
+        "Added $held of ${countOfBooks(sent)} to $target"
     }
     val skipped = plan.skippedPodcasts
     if (skipped == 0) return added
@@ -896,7 +766,7 @@ private const val PICKER_MOVE_MS = 1_000L
 /** Long enough to skip the keystrokes in a word, short enough to feel instant. */
 private const val TYPING_PAUSE_MS = 150L
 
-private fun booksOf(count: Int): String = if (count == 1) "1 book" else "$count books"
+private fun countOfBooks(count: Int): String = if (count == 1) "1 book" else "$count books"
 
 /** What the bar says when the selection has nothing a collection can hold. */
 internal const val COLLECTIONS_HOLD_BOOKS = "Collections hold books only"

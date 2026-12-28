@@ -15,6 +15,8 @@ import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.CollectionRepository
 import io.github.lightheaded.lugu.core.sync.LibraryPrefs
+import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
+import io.github.lightheaded.lugu.core.sync.QueueRepository
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
 import java.util.Locale
 import javax.inject.Inject
@@ -169,7 +171,11 @@ data class CollectionUiState(
     val filter: ListFilter = ListFilter.ALL,
     /** False only until the first emission, so an empty page does not flash "nothing here". */
     val loaded: Boolean = false,
-)
+    /** The picked rows that are on screen. */
+    val selection: Selection = Selection(),
+) {
+    val selected: List<LibraryRow> get() = rows.filter { it.item.id in selection.ids }
+}
 
 /**
  * One collection, and the items in it.
@@ -186,7 +192,9 @@ class CollectionViewModel @Inject constructor(
     private val collectionRepository: CollectionRepository,
     progressRepository: ProgressRepository,
     downloadRepository: DownloadRepository,
+    queueRepository: QueueRepository,
     private val libraryPrefs: LibraryPrefs,
+    playbackPrefs: PlaybackPrefs,
 ) : ViewModel() {
 
     private val collectionId: String = checkNotNull(savedStateHandle["collectionId"])
@@ -199,6 +207,17 @@ class CollectionViewModel @Inject constructor(
      * thread, and a text field fed from an async copy drops keystrokes.
      */
     internal val queryText: StateFlow<String> = query
+
+    /** The page's selection and its actions, the same as in the Library grid. */
+    internal val batch = ItemBatch(
+        viewModelScope,
+        authRepository,
+        progressRepository,
+        downloadRepository,
+        queueRepository,
+        collectionRepository,
+        chosenRows = { state.value.selected },
+    )
 
     private val account: StateFlow<ActiveAccount?> =
         authRepository.observeAccount().stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -229,15 +248,17 @@ class CollectionViewModel @Inject constructor(
         }
 
     val state: StateFlow<CollectionUiState> =
-        combine(mirrored, query, libraryPrefs.settings) { answer, search, settings ->
+        combine(mirrored, query, libraryPrefs.settings, batch.selection) { answer, search, settings, picked ->
             val all = answer?.second?.rows.orEmpty()
             val lastPlayed = answer?.second?.lastPlayed.orEmpty()
+            val rows = shapeItemGroup(all, settings.collectionSort, settings.collectionFilter, search) { index, row ->
+                row.facts(isDownloaded = row.isDownloaded, lastPlayedAtMs = lastPlayed[row.item.id] ?: 0L)
+                    .copy(position = index)
+            }
             CollectionUiState(
                 name = answer?.first.orEmpty(),
-                rows = shapeItemGroup(all, settings.collectionSort, settings.collectionFilter, search) { index, row ->
-                    row.facts(isDownloaded = row.isDownloaded, lastPlayedAtMs = lastPlayed[row.item.id] ?: 0L)
-                        .copy(position = index)
-                },
+                rows = rows,
+                selection = picked.retaining(rows.map { it.item.id }),
                 total = all.size,
                 query = search,
                 sort = settings.collectionSort,
@@ -248,6 +269,13 @@ class CollectionViewModel @Inject constructor(
             // Every progress write re-shapes the page, so the work stays off the main thread.
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionUiState())
+
+    /** The collections that can take the picked books. */
+    internal val collections: StateFlow<List<CollectionChoice>> =
+        batch.collectionsOf(account, state.map { collectionLibraryOf(it.selected) })
+            // Every picked book is in this one already.
+            .map { choices -> choices.filter { it.id != collectionId } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun setQuery(value: String) {
         query.value = value
@@ -265,7 +293,10 @@ class CollectionViewModel @Inject constructor(
     fun coverUrl(itemId: String, width: Int = 400): String? =
         account.value?.let { "${it.baseUrl}/api/items/$itemId/cover?width=$width" }
 
+    override fun onCleared() = batch.settleOnClose()
+
     init {
+        viewModelScope.launch { batch.endOffersAfter(noticeMillisOf(playbackPrefs)) }
         // Opening a collection is the moment its membership matters most, and it is the one
         // list in the app somebody else can have changed since the last sync. Just this one
         // is pulled, not the whole set: the single-collection endpoint is a fraction of the

@@ -53,6 +53,7 @@ data class DownloadStatus(
     val hasManifest: Boolean = true,
     /** The place in the download queue. Only the order has a meaning. */
     val queuePosition: Long = 0,
+    val durationSec: Double = 0.0,
 ) {
     val isComplete: Boolean get() = state == DownloadState.COMPLETED
 
@@ -1060,6 +1061,7 @@ class DownloadRepository @Inject constructor(
         error = error,
         hasManifest = hasManifest,
         queuePosition = queuePosition,
+        durationSec = durationSec,
     )
 
     private fun DownloadEntity.isHeldByMedia3() =

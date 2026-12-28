@@ -152,6 +152,15 @@ internal data class ProgressChange(
     val after: Long?,
 )
 
+/** One download that a batch takes away. A download that is not complete is cancelled. */
+internal data class DownloadToRemove(val itemId: String, val episodeId: String?, val isComplete: Boolean)
+
+internal fun DownloadStatus.toRemove() = DownloadToRemove(libraryItemId, episodeId, isComplete)
+
+/** The receipt for a batch of downloads that had not ended. */
+internal fun cancelledDownloadsLine(count: Int): String =
+    if (count == 1) "Download cancelled" else "Cancelled $count downloads"
+
 /**
  * One book or episode that a finished mark is about, with the length to use when nothing is
  * stored. A book has no [episodeId].
@@ -180,7 +189,7 @@ internal class RowUndos(
     suspend fun removeDownload(
         account: ActiveAccount,
         itemId: String,
-        episodeId: String,
+        episodeId: String?,
         download: DownloadStatus?,
     ) {
         if (download == null) return
@@ -194,30 +203,34 @@ internal class RowUndos(
         offer(RowUndo.Download(account, listOf(removed), text))
     }
 
-    /** The batch form: every download that [rows] hold, behind one Undo. */
-    suspend fun removeDownloads(account: ActiveAccount, rows: List<EpisodeRow>) {
-        val removed = rows.mapNotNull { row ->
-            val download = row.download ?: return@mapNotNull null
-            val itemId = row.episode.libraryItemId
-            val episodeId = row.episode.id
-            if (download.isComplete) {
+    /** The batch form: all of [downloads], behind one Undo. */
+    suspend fun removeDownloads(account: ActiveAccount, downloads: List<DownloadToRemove>) {
+        val removed = downloads.mapNotNull {
+            if (it.isComplete) {
                 // Null when the row went away since it was drawn: nothing is left to remove.
-                downloadRepository.deferDelete(account, itemId, episodeId)
-                    ?.let { RemovedDownload(itemId, episodeId, it) }
+                downloadRepository.deferDelete(account, it.itemId, it.episodeId)
+                    ?.let { row -> RemovedDownload(it.itemId, it.episodeId, row) }
             } else {
-                cancel(account, itemId, episodeId)
+                cancel(account, it.itemId, it.episodeId)
             }
         }
         if (removed.isEmpty()) return
-        offer(RowUndo.Download(account, removed, removedDownloadsLine(removed.size)))
+        val text = if (downloads.none { it.isComplete }) {
+            cancelledDownloadsLine(removed.size)
+        } else {
+            removedDownloadsLine(removed.size)
+        }
+        offer(RowUndo.Download(account, removed, text))
     }
 
     /**
      * Only marked, as a delete is: Undo puts it back in its place in the queue, and it
      * continues from the bytes it has.
      */
-    private suspend fun cancel(account: ActiveAccount, itemId: String, episodeId: String): RemovedDownload {
+    private suspend fun cancel(account: ActiveAccount, itemId: String, episodeId: String?): RemovedDownload {
+        // A download can end between the drawing of the row and the tap. It is then a delete.
         val row = downloadRepository.deferCancel(account, itemId, episodeId)
+            ?: downloadRepository.deferDelete(account, itemId, episodeId)
         if (row == null) downloadRepository.remove(account, itemId, episodeId)
         return RemovedDownload(itemId, episodeId, row)
     }
