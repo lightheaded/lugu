@@ -640,7 +640,7 @@ Where: `PlayerScreen.kt:147-166` · `SkipRegionEnforcer.kt:48-62`
 
 ### Two time systems sit 24 dp apart, unlabeled
 
-**Status 19 November.** The readout is labeled. Chapter ticks and the scrub preview are in [#28](https://github.com/lightheaded/lugu/issues/28).
+**Status 28 December.** The readout is labeled. The track has a tick at each chapter, and while the thumb moves the readout names the chapter where the scrub will land. A book with too many chapters for the width draws no ticks. The chapter-relative seek mode is not built (see [BACKLOG.md](BACKLOG.md)).
 
 **Severity: medium.**
 

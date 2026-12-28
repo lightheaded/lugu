@@ -100,6 +100,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.github.lightheaded.lugu.core.model.Bookmark
+import io.github.lightheaded.lugu.core.model.Chapter
 import io.github.lightheaded.lugu.core.model.SleepTimerState
 import io.github.lightheaded.lugu.core.model.formatClock
 import io.github.lightheaded.lugu.core.model.formatLength
@@ -373,6 +374,7 @@ fun PlayerScreen(
                     savedPage = savedPage,
                     onPageChosen = viewModel::setPlayerPage,
                     state = state,
+                    chapters = nowPlaying?.chapters.orEmpty(),
                     settings = settings,
                     sleep = sleep,
                     canBookmark = canBookmark,
@@ -401,6 +403,7 @@ fun PlayerScreen(
                     savedPage = savedPage,
                     onPageChosen = viewModel::setPlayerPage,
                     state = state,
+                    chapters = nowPlaying?.chapters.orEmpty(),
                     settings = settings,
                     sleep = sleep,
                     canBookmark = canBookmark,
@@ -459,6 +462,7 @@ private fun PortraitPlayerContent(
     savedPage: Int?,
     onPageChosen: (Int) -> Unit,
     state: PlayerUiState,
+    chapters: List<Chapter>,
     settings: PlayerSettings,
     sleep: SleepTimerState,
     canBookmark: Boolean,
@@ -516,7 +520,7 @@ private fun PortraitPlayerContent(
             onOpenSeries = { series?.link?.let(onOpenLink) },
         )
 
-        state.chapter?.let { chapter ->
+        chapterReading(state, chapters, scrubbing)?.let { reading ->
             /*
              * The readout is the way into the chapter list, because it is already
              * what someone is looking at when they wonder where they are. An item
@@ -525,12 +529,12 @@ private fun PortraitPlayerContent(
              */
             Spacer(Modifier.height(8.dp))
             ChapterReadout(
-                title = chapter.title,
+                title = reading.title,
                 hasChapterList = state.chapterCount > 1,
-                chapterIndex = state.chapterIndex,
+                chapterIndex = reading.index,
                 chapterCount = state.chapterCount,
-                chapterPositionSec = state.chapterPositionSec,
-                chapterDurationSec = state.chapterDurationSec,
+                chapterPositionSec = reading.positionSec,
+                chapterDurationSec = reading.durationSec,
                 onOpen = onOpenChapters,
                 hidden = header.isStarting,
             )
@@ -544,6 +548,7 @@ private fun PortraitPlayerContent(
             onScrub = onScrub,
             onScrubFinished = onScrubFinished,
             enabled = !header.isStarting,
+            chapters = chapters,
         )
 
         Spacer(Modifier.height(24.dp))
@@ -616,6 +621,7 @@ private fun LandscapePlayerContent(
     savedPage: Int?,
     onPageChosen: (Int) -> Unit,
     state: PlayerUiState,
+    chapters: List<Chapter>,
     settings: PlayerSettings,
     sleep: SleepTimerState,
     canBookmark: Boolean,
@@ -681,14 +687,14 @@ private fun LandscapePlayerContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            state.chapter?.let { chapter ->
+            chapterReading(state, chapters, scrubbing)?.let { reading ->
                 ChapterReadout(
-                    title = chapter.title,
+                    title = reading.title,
                     hasChapterList = state.chapterCount > 1,
-                    chapterIndex = state.chapterIndex,
+                    chapterIndex = reading.index,
                     chapterCount = state.chapterCount,
-                    chapterPositionSec = state.chapterPositionSec,
-                    chapterDurationSec = state.chapterDurationSec,
+                    chapterPositionSec = reading.positionSec,
+                    chapterDurationSec = reading.durationSec,
                     onOpen = onOpenChapters,
                     hidden = header.isStarting,
                 )
@@ -702,6 +708,7 @@ private fun LandscapePlayerContent(
                 onScrub = onScrub,
                 onScrubFinished = onScrubFinished,
                 enabled = !header.isStarting,
+                chapters = chapters,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1185,9 +1192,10 @@ private fun ChapterReadout(
     }
 }
 
-/** The seek slider and the elapsed/remaining readout beside it. */
+/** The seek slider, with a tick at each chapter, and the elapsed/remaining readout beside it. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SeekBar(
+internal fun SeekBar(
     scrubbing: Float?,
     positionSec: Double,
     durationSec: Double,
@@ -1196,6 +1204,7 @@ private fun SeekBar(
     modifier: Modifier = Modifier,
     // Off while an item is starting: a drag then would seek the item the listener left.
     enabled: Boolean = true,
+    chapters: List<Chapter> = emptyList(),
 ) {
     Slider(
         value = scrubbing ?: positionSec.toFloat(),
@@ -1212,6 +1221,7 @@ private fun SeekBar(
             stateDescription = "${formatLength(scrubbing?.toDouble() ?: positionSec)} " +
                 "of ${formatLength(durationSec)}"
         },
+        track = { ChapterTrack(it, chapters, durationSec, enabled) },
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
