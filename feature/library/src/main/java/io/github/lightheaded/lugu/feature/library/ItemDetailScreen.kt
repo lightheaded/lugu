@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,7 +96,8 @@ import io.github.lightheaded.lugu.core.model.SeriesRef
 import io.github.lightheaded.lugu.core.model.formatLengthCompact
 import io.github.lightheaded.lugu.core.model.formatShortSeconds
 import io.github.lightheaded.lugu.core.sync.BrowseKind
-import io.github.lightheaded.lugu.core.ui.CoverImage
+import io.github.lightheaded.lugu.core.ui.FittedCover
+import io.github.lightheaded.lugu.core.ui.rememberCoverRatio
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -1009,12 +1011,15 @@ internal fun ItemHeader(
     onBrowseGroup: (kind: String, name: String) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        CoverImage(
+        FittedCover(
             url = coverUrl,
             seed = item.id,
             kind = item.coverKind,
             shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.size(140.dp),
+            modifier = Modifier.size(
+                width = HEADER_COVER_WIDTH,
+                height = headerCoverHeight(rememberCoverRatio(item.id, coverUrl)),
+            ),
         )
         Column(Modifier.weight(1f)) {
             Text(item.title, style = MaterialTheme.typography.titleLarge)
@@ -1044,6 +1049,15 @@ internal fun ItemHeader(
         }
     }
 }
+
+private val HEADER_COVER_WIDTH = 140.dp
+
+/** As tall as a jacket of 2:3, the usual one. A taller picture is fitted in it. */
+private val HEADER_COVER_MAX_HEIGHT = 210.dp
+
+/** The height of the header's cover for a picture of [ratio], width divided by height. */
+internal fun headerCoverHeight(ratio: Float): Dp =
+    (HEADER_COVER_WIDTH / ratio).coerceAtMost(HEADER_COVER_MAX_HEIGHT)
 
 /** The book page's actions: play, the download control and the menu. Shared with the test. */
 @Composable

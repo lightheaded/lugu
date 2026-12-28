@@ -109,6 +109,7 @@ import io.github.lightheaded.lugu.core.sync.TimeLabel
 import io.github.lightheaded.lugu.core.sync.TransportButton
 import io.github.lightheaded.lugu.core.ui.CoverImage
 import io.github.lightheaded.lugu.core.ui.CoverKind
+import io.github.lightheaded.lugu.core.ui.FittedCover
 import io.github.lightheaded.lugu.core.ui.Status
 import io.github.lightheaded.lugu.core.ui.StatusStrip
 import io.github.lightheaded.lugu.playback.PlayerUiState
@@ -849,8 +850,9 @@ private val PORTRAIT_DETAILS_BLEED = 16.dp
 /** The cover art. The biggest thing on the screen, and it looks like the book, so it goes
  * where the book does: the book's page, or for a podcast the episode's page (see [titleLink]).
  * The title under it goes to the same page, as a link. Clipped first, so the ripple
- * follows the corners rather than the square behind them. [modifier] carries the size, which
- * differs between portrait and landscape. */
+ * follows the corners rather than the square behind them. [modifier] carries the size of the
+ * box, which differs between portrait and landscape. The picture keeps its own shape in the
+ * box, and the box keeps its size, so nothing moves when an item starts or a cover arrives. */
 @Composable
 private fun CoverArt(
     header: PlayerHeader,
@@ -858,14 +860,15 @@ private fun CoverArt(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    CoverImage(
+    FittedCover(
         url = header.coverUrl,
         seed = header.coverSeed,
         kind = header.coverKind,
         shape = RoundedCornerShape(12.dp),
         // The cover is a button here, so it has a name of its own.
         contentDescription = header.title,
-        modifier = modifier
+        modifier = modifier,
+        pictureModifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(
                 enabled = link != null,

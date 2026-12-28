@@ -2,6 +2,7 @@ package io.github.lightheaded.lugu.core.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -11,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +54,61 @@ fun CoverImage(
     shape: Shape,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
+) = CoverPicture(url, seed, kind, shape, modifier, contentDescription)
+
+/**
+ * The cover in the shape the picture has, for the large surfaces.
+ *
+ * A jacket is often taller than wide, and a square cuts the title off it. [modifier] gives a
+ * box of a fixed size, and the picture is fitted in it. The box never changes, so nothing
+ * around it moves when the picture arrives. [pictureModifier] goes on the picture itself, for
+ * a click that must follow its edges.
+ *
+ * Until the shape is known the picture is a square. It is known at once for a cover that any
+ * screen has drawn before.
+ */
+@Composable
+fun FittedCover(
+    url: String?,
+    seed: String,
+    kind: CoverKind,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    pictureModifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) {
+    var ratio by remember(url?.let(::coverKey)) { mutableFloatStateOf(coverMemory.ratioOf(url) ?: 1f) }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        CoverPicture(
+            url = url,
+            seed = seed,
+            kind = kind,
+            shape = shape,
+            modifier = Modifier.aspectRatio(ratio).then(pictureModifier),
+            contentDescription = contentDescription,
+            onLoaded = { ratio = coverMemory.ratioOf(url) ?: 1f },
+        )
+    }
+}
+
+/**
+ * The shape of the cover of [itemId], width divided by height, to size a box before the
+ * picture is there. A square when no screen has drawn the cover yet. It stays what it was at
+ * first for as long as the caller is on screen, because a box that changes moves the page.
+ */
+@Composable
+fun rememberCoverRatio(itemId: String, url: String?): Float =
+    remember(itemId) { coverMemory.ratioOf(url) ?: 1f }
+
+@Composable
+private fun CoverPicture(
+    url: String?,
+    seed: String,
+    kind: CoverKind,
+    shape: Shape,
+    modifier: Modifier,
+    contentDescription: String?,
+    onLoaded: () -> Unit = {},
 ) {
     val tone = coverTone(seed, MaterialTheme.colorScheme)
     var failed by remember(url) { mutableStateOf(false) }
@@ -87,7 +144,14 @@ fun CoverImage(
                 model = url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                onState = { failed = it is AsyncImagePainter.State.Error },
+                onState = { state ->
+                    failed = state is AsyncImagePainter.State.Error
+                    if (state is AsyncImagePainter.State.Success) {
+                        val image = state.result.image
+                        coverMemory.rememberShape(url, image.width, image.height)
+                        onLoaded()
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
