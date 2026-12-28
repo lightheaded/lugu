@@ -34,13 +34,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import io.github.lightheaded.lugu.core.model.LibraryItem
+import io.github.lightheaded.lugu.core.model.MediaType
+import io.github.lightheaded.lugu.core.ui.CoverImage
+import io.github.lightheaded.lugu.core.ui.CoverKind
 import io.github.lightheaded.lugu.core.ui.reservedSpace
 
 /**
@@ -93,19 +95,20 @@ internal fun ItemCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .clip(RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            AsyncImage(
-                model = coverUrl,
+            CoverImage(
+                url = coverUrl,
+                seed = row.item.id,
+                kind = row.item.coverKind,
+                shape = RoundedCornerShape(8.dp),
                 // Kept, although TalkBack then reads the title two times. The card is one
                 // node for a screen reader, and this description is how the harness and
                 // other tools find a title in it. Without it the harness tests found no
                 // title on both emulators. A merged description for the whole card is
                 // the better form, and it is in the issue on reading order.
                 contentDescription = title,
-                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
             if (row.isFinished) {
@@ -273,3 +276,7 @@ private fun CoverBadge(
         Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(16.dp))
     }
 }
+
+/** The glyph for an item whose cover is missing. */
+internal val LibraryItem.coverKind: CoverKind
+    get() = if (mediaType == MediaType.PODCAST) CoverKind.PODCAST else CoverKind.BOOK

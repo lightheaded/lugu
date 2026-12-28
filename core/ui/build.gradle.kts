@@ -46,6 +46,9 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
     debugImplementation(libs.compose.ui.tooling)
 
+    // Only `CoverImage` draws a picture. The app's own loader, with its disk cache and its
+    // access to the server, is Coil's singleton, so nothing about the network is needed here.
+    implementation(libs.coil.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)
 

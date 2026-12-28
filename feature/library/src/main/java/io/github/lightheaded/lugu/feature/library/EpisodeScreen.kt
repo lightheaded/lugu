@@ -1,6 +1,5 @@
 package io.github.lightheaded.lugu.feature.library
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,16 +37,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
 import io.github.lightheaded.lugu.core.model.parseShowNotes
+import io.github.lightheaded.lugu.core.ui.CoverImage
+import io.github.lightheaded.lugu.core.ui.CoverKind
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -250,19 +248,13 @@ internal fun EpisodeDetail(
                 // Small, beside the title: it says which show at a glance, and the notes
                 // stay as high on the page as before.
                 state.coverUrl?.let { url ->
-                    Box(
-                        Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    ) {
-                        AsyncImage(
-                            model = url,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                    CoverImage(
+                        url = url,
+                        seed = episode.libraryItemId,
+                        kind = CoverKind.PODCAST,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.size(64.dp),
+                    )
                     Spacer(Modifier.size(12.dp))
                 }
                 Column(Modifier.weight(1f)) {

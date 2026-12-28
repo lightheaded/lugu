@@ -79,7 +79,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -98,7 +97,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import io.github.lightheaded.lugu.core.model.Bookmark
 import io.github.lightheaded.lugu.core.model.Chapter
 import io.github.lightheaded.lugu.core.model.SleepTimerState
@@ -109,6 +107,8 @@ import io.github.lightheaded.lugu.core.sync.PlayerSettings
 import io.github.lightheaded.lugu.core.sync.SpeedSettings
 import io.github.lightheaded.lugu.core.sync.TimeLabel
 import io.github.lightheaded.lugu.core.sync.TransportButton
+import io.github.lightheaded.lugu.core.ui.CoverImage
+import io.github.lightheaded.lugu.core.ui.CoverKind
 import io.github.lightheaded.lugu.core.ui.Status
 import io.github.lightheaded.lugu.core.ui.StatusStrip
 import io.github.lightheaded.lugu.playback.PlayerUiState
@@ -768,8 +768,7 @@ private fun CoverCarousel(
                     if (page == 0) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CoverArt(
-                                coverUrl = header.coverUrl,
-                                title = header.title,
+                                header = header,
                                 link = header.titleLink,
                                 onOpen = { header.titleLink?.let(onOpenLink) },
                                 modifier = Modifier.size(side),
@@ -854,19 +853,20 @@ private val PORTRAIT_DETAILS_BLEED = 16.dp
  * differs between portrait and landscape. */
 @Composable
 private fun CoverArt(
-    coverUrl: String?,
-    title: String?,
+    header: PlayerHeader,
     link: PlayerLink?,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AsyncImage(
-        model = coverUrl,
-        contentDescription = title,
-        contentScale = ContentScale.Crop,
+    CoverImage(
+        url = header.coverUrl,
+        seed = header.coverSeed,
+        kind = header.coverKind,
+        shape = RoundedCornerShape(12.dp),
+        // The cover is a button here, so it has a name of its own.
+        contentDescription = header.title,
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(
                 enabled = link != null,
                 onClickLabel = link?.let(::itemPageLabel),
@@ -1417,6 +1417,8 @@ fun MiniPlayer(
                     state.chapter?.title ?: current?.author.orEmpty()
                 },
                 coverUrl = header.coverUrl,
+                coverSeed = header.coverSeed,
+                coverKind = header.coverKind,
                 progress = if (header.isStarting) 0f else miniProgress(state),
                 progressOf = if (header.isStarting || state.chapter == null) null else "the chapter",
                 isPlaying = state.isPlaying,
@@ -1475,6 +1477,8 @@ internal fun MiniPlayerBar(
     isBuffering: Boolean = false,
     /** What [progress] is a share of, for a screen reader. Null for the whole item. */
     progressOf: String? = null,
+    coverSeed: String = title,
+    coverKind: CoverKind = CoverKind.BOOK,
 ) {
     Column(
         modifier = modifier
@@ -1499,14 +1503,12 @@ internal fun MiniPlayerBar(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(
-                model = coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            CoverImage(
+                url = coverUrl,
+                seed = coverSeed,
+                kind = coverKind,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.size(44.dp),
             )
             Spacer(Modifier.size(12.dp))
             Column(Modifier.weight(1f)) {

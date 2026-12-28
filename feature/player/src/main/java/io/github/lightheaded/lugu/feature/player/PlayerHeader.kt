@@ -1,5 +1,6 @@
 package io.github.lightheaded.lugu.feature.player
 
+import io.github.lightheaded.lugu.core.ui.CoverKind
 import io.github.lightheaded.lugu.playback.NowPlaying
 import io.github.lightheaded.lugu.playback.StartingItem
 
@@ -54,7 +55,19 @@ data class PlayerHeader(
      * moment, so the author is not drawn in the middle and then moved aside by the narrator.
      */
     val creditPending: Boolean = false,
-)
+) {
+    /** What picks the tone behind the cover: the item id, as on every other screen. */
+    val coverSeed: String
+        get() = when (titleLink) {
+            is PlayerLink.Item -> titleLink.itemId
+            is PlayerLink.Episode -> titleLink.itemId
+            else -> title
+        }
+
+    /** The glyph when there is no cover. Only a podcast has episodes. */
+    val coverKind: CoverKind
+        get() = if (titleLink is PlayerLink.Episode) CoverKind.PODCAST else CoverKind.BOOK
+}
 
 /**
  * Whether [starting] asks for something other than what the player holds.

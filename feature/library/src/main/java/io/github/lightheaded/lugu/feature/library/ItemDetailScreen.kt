@@ -73,8 +73,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -85,7 +83,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import io.github.lightheaded.lugu.core.download.DownloadStatus
 import io.github.lightheaded.lugu.core.model.EpisodeSort
 import io.github.lightheaded.lugu.core.model.LibraryItem
@@ -98,6 +95,7 @@ import io.github.lightheaded.lugu.core.model.SeriesRef
 import io.github.lightheaded.lugu.core.model.formatLengthCompact
 import io.github.lightheaded.lugu.core.model.formatShortSeconds
 import io.github.lightheaded.lugu.core.sync.BrowseKind
+import io.github.lightheaded.lugu.core.ui.CoverImage
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -1011,14 +1009,12 @@ internal fun ItemHeader(
     onBrowseGroup: (kind: String, name: String) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        AsyncImage(
-            model = coverUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(140.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+        CoverImage(
+            url = coverUrl,
+            seed = item.id,
+            kind = item.coverKind,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.size(140.dp),
         )
         Column(Modifier.weight(1f)) {
             Text(item.title, style = MaterialTheme.typography.titleLarge)
