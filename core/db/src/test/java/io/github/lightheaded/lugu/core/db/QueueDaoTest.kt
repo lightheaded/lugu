@@ -107,18 +107,45 @@ class QueueDaoTest {
     fun `moving a row lands it where it was dropped`() = runTest {
         listOf("a", "b", "c", "d").forEach { dao().addLast(entry(it)) }
 
-        dao().move(serverId, userId, from = 0, to = 2)
+        dao().place(serverId, userId, "a#", listOf("b#", "c#", "a#", "d#"))
 
         assertThat(ids()).containsExactly("b", "c", "a", "d").inOrder()
+        assertThat(dao().all(serverId, userId).map { it.position }).containsExactly(0, 1, 2, 3).inOrder()
+    }
+
+    @Test
+    fun `a row can be dropped at each end`() = runTest {
+        listOf("a", "b", "c").forEach { dao().addLast(entry(it)) }
+
+        dao().place(serverId, userId, "c#", listOf("c#", "a#", "b#"))
+        assertThat(ids()).containsExactly("c", "a", "b").inOrder()
+
+        dao().place(serverId, userId, "c#", listOf("a#", "b#", "c#"))
+        assertThat(ids()).containsExactly("a", "b", "c").inOrder()
+    }
+
+    /** The head plays, or an entry arrives, between the drop and the write. */
+    @Test
+    fun `a move lands beside its neighbours when the queue changed meanwhile`() = runTest {
+        listOf("b", "c", "d", "new").forEach { dao().addLast(entry(it)) }
+
+        dao().place(serverId, userId, "d#", listOf("a#", "b#", "d#", "c#"))
+        assertThat(ids()).containsExactly("b", "d", "c", "new").inOrder()
+
+        // Every row in front has gone, so the row goes before the one behind it.
+        dao().place(serverId, userId, "c#", listOf("a#", "c#", "b#", "d#"))
+        assertThat(ids()).containsExactly("c", "b", "d", "new").inOrder()
     }
 
     @Test
     fun `moving to nowhere changes nothing`() = runTest {
         listOf("a", "b").forEach { dao().addLast(entry(it)) }
 
-        dao().move(serverId, userId, from = 0, to = 9)
-        dao().move(serverId, userId, from = 5, to = 0)
-        dao().move(serverId, userId, from = 1, to = 1)
+        // Not in the queue any more, not in the order, no neighbour left, and no move at all.
+        dao().place(serverId, userId, "gone#", listOf("gone#", "a#", "b#"))
+        dao().place(serverId, userId, "b#", listOf("a#"))
+        dao().place(serverId, userId, "b#", listOf("x#", "b#", "y#"))
+        dao().place(serverId, userId, "b#", listOf("a#", "b#"))
 
         assertThat(ids()).containsExactly("a", "b").inOrder()
     }

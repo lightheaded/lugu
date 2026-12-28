@@ -2065,13 +2065,15 @@ interface QueueDao {
         upsertAll(all(serverId, userId).renumbered())
     }
 
-    /** Reorder, by index. Out-of-range indices are a no-op rather than an exception. */
+    /**
+     * Moves the entry [key] ([QueueEntity.key]) to its place in [order], the keys as the
+     * screen shows them. See [withPlaced]. An entry that left the queue is a no-op.
+     */
     @Transaction
-    suspend fun move(serverId: String, userId: String, from: Int, to: Int) {
-        val rows = all(serverId, userId).toMutableList()
-        if (from !in rows.indices || to !in rows.indices || from == to) return
-        rows.add(to, rows.removeAt(from))
-        upsertAll(rows.renumbered())
+    suspend fun place(serverId: String, userId: String, key: String, order: List<String>) {
+        val rows = all(serverId, userId)
+        val placed = withPlaced(rows, key, order)
+        if (placed != rows) upsertAll(placed)
     }
 
     /** Pops the head — what end-of-book continuation calls, so an entry is consumed once. */
@@ -2129,10 +2131,28 @@ internal fun withPutBack(now: List<QueueEntity>, before: List<QueueEntity>, keys
 }
 
 /**
- * Positions are kept contiguous from zero after every mutation.
+ * The queue [now] with the entry [key] moved to its place in [order].
  *
- * Gaps would work for ordering but not for the queue screen, which moves a row by index;
- * keeping them dense means the index a listener drags is the position stored.
+ * By neighbour and not by index: an entry can finish and leave, or a new one can arrive,
+ * between the drop on the screen and this write, and an index would then name another row.
+ * The entry goes after the nearest one that is in front of it in [order], or else before
+ * the nearest one behind it. No other entry changes its place against the rest.
+ */
+internal fun withPlaced(now: List<QueueEntity>, key: String, order: List<String>): List<QueueEntity> {
+    val entry = now.firstOrNull { it.key == key } ?: return now
+    val at = order.indexOf(key)
+    if (at < 0) return now
+    val rest = now.filterNot { it.key == key }
+    val places = rest.withIndex().associate { (place, queued) -> queued.key to place }
+    val inFront = order.subList(0, at).asReversed().firstNotNullOfOrNull { places[it] }
+    val behind = order.subList(at + 1, order.size).firstNotNullOfOrNull { places[it] }
+    val target = inFront?.plus(1) ?: behind ?: return now
+    return rest.toMutableList().apply { add(target, entry) }.renumbered()
+}
+
+/**
+ * Positions are kept contiguous from zero after every mutation, so that a position is
+ * also the index of the row.
  *
  * List order is taken as the truth and never re-derived from the old positions — a
  * reorder is precisely a list whose order disagrees with them, so sorting here would

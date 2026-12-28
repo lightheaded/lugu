@@ -2,7 +2,6 @@ package io.github.lightheaded.lugu.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +50,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,9 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -252,18 +248,18 @@ internal fun QueueDownloadSwitch(settings: DownloadSettings?, onChange: (Boolean
 }
 
 /**
- * Long-press and drag to reorder.
+ * Drag a row by its handle to reorder, or hold a row anywhere and drag it.
  *
  * The reordering is done locally while the finger is down and committed once on release,
  * so a drag across five rows is one database write rather than five, and the list cannot
- * fight the drag by re-emitting underneath it.
+ * fight the drag by re-emitting underneath it. [QueueReorder] holds the drag.
  *
  * In selection mode the drag detector is not installed at all, rather than installed and
  * ignoring its callbacks: two long-press handlers competing for the same press is how a
  * list ends up doing neither thing reliably.
  */
 @Composable
-private fun ReorderableQueue(
+internal fun ReorderableQueue(
     items: List<QueueItem>,
     downloads: Map<String, DownloadStatus>,
     selectionActive: Boolean,
@@ -273,96 +269,41 @@ private fun ReorderableQueue(
     onDownload: (QueueItem) -> Unit,
     onRemoveDownload: (QueueItem) -> Unit,
     onRemove: (QueueItem) -> Unit,
-    onMove: (Int, Int) -> Unit,
+    /** The key of the moved row, and the keys of the list in their new order. */
+    onMove: (key: String, order: List<String>) -> Unit,
     onToggleSelection: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    val haptics = LocalHapticFeedback.current
+    val reorder = remember(listState) { QueueReorder(listState) }
 
-    // Keyed on what is queued and in which order, so an external change (playing through, a
-    // removal) replaces the working copy. Not on the items: a download that completes or a
-    // position that moves changes an item, and must not end a drag.
     val queued = items.map { it.rowKey }
     val byKey = items.associateBy { it.rowKey }
-    var order by remember(queued) { mutableStateOf(queued) }
-    var dragFrom by remember { mutableStateOf<Int?>(null) }
-    var dragTo by remember { mutableStateOf<Int?>(null) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-
-    fun reset() {
-        dragFrom = null
-        dragTo = null
-        dragOffset = 0f
-    }
-
-    val dragging = if (selectionActive) {
-        Modifier
-    } else {
-        Modifier.pointerInput(queued) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = { offset ->
-                    val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull {
-                        offset.y.toInt() in it.offset..(it.offset + it.size)
-                    }
-                    dragFrom = hit?.index
-                    dragTo = hit?.index
-                    dragOffset = 0f
-                    // Felt, so the finger knows the row is held before it moves.
-                    if (hit != null) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                },
-                onDrag = { change, amount ->
-                    change.consume()
-                    val current = dragTo ?: return@detectDragGesturesAfterLongPress
-                    dragOffset += amount.y
-
-                    val dragged = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == current }
-                        ?: return@detectDragGesturesAfterLongPress
-                    val centre = dragged.offset + dragged.size / 2 + dragOffset
-                    val target = listState.layoutInfo.visibleItemsInfo.firstOrNull { candidate ->
-                        candidate.index != current && centre.toInt() in candidate.offset..(candidate.offset + candidate.size)
-                    } ?: return@detectDragGesturesAfterLongPress
-
-                    order = order.toMutableList().apply { add(target.index, removeAt(current)) }
-                    // Keep the row under the finger after the list reflows around it.
-                    dragOffset -= (target.offset - dragged.offset)
-                    dragTo = target.index
-                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                },
-                onDragEnd = {
-                    val from = dragFrom
-                    val to = dragTo
-                    if (from != null && to != null && from != to) onMove(from, to)
-                    reset()
-                },
-                onDragCancel = {
-                    order = queued
-                    reset()
-                },
-            )
-        }
-    }
+    val order = reorder.shown(queued)
+    // An entry that plays through or arrives during a drag changes the working order, and
+    // the drag goes on. A download that completes changes no key and does nothing here.
+    LaunchedEffect(reorder, queued) { reorder.onQueueChanged(queued) }
 
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(bottom = 32.dp),
-        modifier = modifier.then(dragging),
+        modifier = modifier.reorderByDrag(reorder, enabled = !selectionActive, queued = queued, onMove = onMove),
     ) {
         // Wide enough for the largest ordinal in the list, so every row starts its title at
         // the same place.
         val widestOrdinal = "0".repeat(order.size.toString().length)
         itemsIndexed(order, key = { _, key -> key }) { index, key ->
             val item = byKey[key] ?: return@itemsIndexed
-            val isDragging = index == dragTo
+            val isDragging = key == reorder.heldKey
+            val moveUp = { onMove(key, order.moved(index, index - 1)) }.takeIf { index > 0 }
+            val moveDown = { onMove(key, order.moved(index, index + 1)) }.takeIf { index < order.lastIndex }
             // TalkBack cannot drag, so each row also offers the moves one step at a time.
             val moves = if (selectionActive) {
                 emptyList<CustomAccessibilityAction>()
             } else {
                 listOfNotNull(
-                    CustomAccessibilityAction("Move up") { onMove(index, index - 1); true }
-                        .takeIf { index > 0 },
-                    CustomAccessibilityAction("Move down") { onMove(index, index + 1); true }
-                        .takeIf { index < order.lastIndex },
+                    moveUp?.let { CustomAccessibilityAction("Move up") { it(); true } },
+                    moveDown?.let { CustomAccessibilityAction("Move down") { it(); true } },
                 )
             }
             QueueRowView(
@@ -374,14 +315,14 @@ private fun ReorderableQueue(
                 onDownload = { onDownload(item) },
                 onRemoveDownload = { onRemoveDownload(item) },
                 onRemove = { onRemove(item) },
-                onMoveUp = { onMove(index, index - 1) }.takeIf { index > 0 },
-                onMoveDown = { onMove(index, index + 1) }.takeIf { index < order.lastIndex },
+                onMoveUp = moveUp,
+                onMoveDown = moveDown,
                 modifier = Modifier
-                    // The held row follows the finger through its own offset; a placement
+                    // The held row follows the finger through its own offset. A placement
                     // animation on it would pull it away from the finger at each swap.
                     .then(if (isDragging) Modifier else Modifier.animateItem())
                     .zIndex(if (isDragging) 1f else 0f)
-                    .graphicsLayer { translationY = if (isDragging) dragOffset else 0f },
+                    .graphicsLayer { translationY = if (isDragging) reorder.heldTranslation() else 0f },
                 moves = moves,
                 widestOrdinal = widestOrdinal,
                 isDragging = isDragging,
@@ -435,7 +376,8 @@ internal fun QueueRowView(
                 .then(tap)
                 // Merged, so a row with no tap is still one node that holds the moves.
                 .semantics(mergeDescendants = true) { customActions = moves }
-                .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                // The handle is at the very edge: its touch target is the first part of the row.
+                .padding(start = if (selectionActive) 8.dp else 0.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -444,29 +386,39 @@ internal fun QueueRowView(
             if (selectionActive) {
                 Checkbox(checked = isSelected, onCheckedChange = null)
             } else {
-                // The sign that rows can be held and moved. No words: TalkBack cannot drag,
-                // and it has the moves as actions of the row.
-                Icon(
-                    Icons.Default.DragHandle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-                // An invisible copy of the widest number sets the width, so it follows the
-                // font size and no row shifts against the next.
-                Box(Modifier.widthIn(min = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                    Text(
-                        widestOrdinal,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        modifier = Modifier.alpha(0f).clearAndSetSemantics {},
-                    )
-                    Text(
-                        "$position",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
+                // One marker with no gap in it: the touch target of the handle is wide, and a
+                // gap after it would take that width from the title.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // A drag that starts here needs no long press: [reorderByDrag] reads the
+                    // touch by its place. No words: TalkBack cannot drag, and it has the
+                    // moves as actions of the row.
+                    Box(
+                        Modifier.size(QUEUE_HANDLE_SIZE).testTag(QUEUE_HANDLE_TAG),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.DragHandle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    // An invisible copy of the widest number sets the width, so it follows the
+                    // font size and no row shifts against the next.
+                    Box(Modifier.widthIn(min = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                        Text(
+                            widestOrdinal,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            modifier = Modifier.alpha(0f).clearAndSetSemantics {},
+                        )
+                        Text(
+                            "$position",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             Column(Modifier.weight(1f)) {

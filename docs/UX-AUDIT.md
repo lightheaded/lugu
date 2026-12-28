@@ -456,9 +456,9 @@ Where: `QueueScreen.kt:102, 321-323` · `QueueViewModel.kt:70-74, 106-114`
 
 Where: `ItemDetailScreen.kt:230-255`
 
-### Queue reorder: a decoy handle, no autoscroll, no accessible path
+### ~~Queue reorder: a decoy handle, no autoscroll, no accessible path~~
 
-**Status 19 November.** TalkBack actions and haptics are done (`fix(library)`). The handle and the autoscroll are in [#27](https://github.com/lightheaded/lugu/issues/27).
+**Done 28 December** in `feat(queue)`, [#27](https://github.com/lightheaded/lugu/issues/27). The handle starts a drag with no long press, and a held row scrolls the list near each edge. TalkBack actions and haptics were done on 19 November. Not yet seen on a device. The download queue on the Downloads screen has its own drag, which does not scroll the list.
 
 **Severity: medium.**
 

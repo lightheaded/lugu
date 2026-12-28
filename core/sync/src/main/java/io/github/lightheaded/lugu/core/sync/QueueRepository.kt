@@ -166,8 +166,13 @@ class QueueRepository @Inject constructor(
         ).also { lastRemoval = it }
     }
 
-    suspend fun move(account: ActiveAccount, from: Int, to: Int) {
-        queueDao.move(account.serverId, account.userId, from, to)
+    /**
+     * Moves one entry to its place in [order]. An entry is named `itemId#episodeId`, with
+     * nothing after the `#` for a book. By name and not by index, because the queue can
+     * change between the drop and this write.
+     */
+    suspend fun place(account: ActiveAccount, key: String, order: List<String>) {
+        queueDao.place(account.serverId, account.userId, key, order)
     }
 
     /**

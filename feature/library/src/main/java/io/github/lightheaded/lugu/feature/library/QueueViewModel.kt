@@ -172,7 +172,8 @@ class QueueViewModel @Inject constructor(
             ?.let { offerUndo(QueueUndo.Entries(it, "Removed ${item.title.ifBlank { "the entry" }}")) }
     }
 
-    fun move(from: Int, to: Int) = withAccount { queueRepository.move(it, from, to) }
+    /** Moves the entry [key] to its place in [order], both by [rowKey]. */
+    fun move(key: String, order: List<String>) = withAccount { queueRepository.place(it, key, order) }
 
     fun clear() = withAccount { account ->
         queueRepository.clear(account)
