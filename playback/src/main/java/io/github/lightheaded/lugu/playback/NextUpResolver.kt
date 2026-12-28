@@ -54,7 +54,7 @@ class DefaultContinuationResolver @Inject constructor(
         // declining the prompt does not throw the answer away and the queue screen shows
         // what lugu was about to do.
         if (askFirst) queueRepository.offer(account, item)
-        stateHolder.setContinuationNotice(reason, cued = askFirst)
+        stateHolder.setContinuationNotice(item.libraryItemId, item.episodeId, reason, cued = askFirst)
 
         return Continuation(resumption = resumption, reason = reason, autoStart = !askFirst)
     }

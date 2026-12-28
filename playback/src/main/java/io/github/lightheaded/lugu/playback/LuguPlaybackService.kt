@@ -2167,6 +2167,7 @@ class LuguPlaybackService : MediaLibraryService() {
                 applySleepTimerPauseRule()
             } else {
                 hasPlayedSinceCreate = true
+                stateHolder.clearCuedNotice()
                 if (stateHolder.scanning) {
                     // A scan that starts a paused player picks the place by ear. A rewind
                     // now would only move it from where the listener is about to choose.
@@ -2434,7 +2435,10 @@ class LuguPlaybackService : MediaLibraryService() {
                 "${continuation.resumption.nowPlaying.title}, started automatically: ${continuation.autoStart}",
             )
 
-            if (startedByListener) stateHolder.setContinuationNotice(continuation.reason, cued = false)
+            if (startedByListener) {
+                val next = continuation.resumption.nowPlaying
+                stateHolder.setContinuationNotice(next.libraryItemId, next.episodeId, continuation.reason, cued = false)
+            }
 
             stateHolder.set(continuation.resumption.nowPlaying)
             // The speed this item was last listened at, before the audio can be heard.

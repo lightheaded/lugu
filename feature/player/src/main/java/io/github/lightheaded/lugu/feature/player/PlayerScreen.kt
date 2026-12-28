@@ -140,8 +140,6 @@ fun PlayerScreen(
     val series by viewModel.seriesLine.collectAsStateWithLifecycle()
     val details by viewModel.details.collectAsStateWithLifecycle()
     val savedPage by viewModel.playerPage.collectAsStateWithLifecycle()
-    val rewindNotice by viewModel.rewindNotice.collectAsStateWithLifecycle()
-    val continuation by viewModel.continuation.collectAsStateWithLifecycle()
     val sleep by viewModel.sleepTimer.collectAsStateWithLifecycle()
     var showSleepSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
@@ -160,65 +158,17 @@ fun PlayerScreen(
     val transcodingNoticeGone by viewModel.transcodingNoticeGone.collectAsStateWithLifecycle()
 
     /*
-     * The rewind notice is an overlay and never inline content, so announcing a
-     * correction never reflows the screen. An inline banner made the cover art and the
-     * whole transport shift down as it appeared and back up as it went — which is a
-     * worse interruption than the thing being announced. The playback error and the
-     * transcoding notice were the two that had stayed inline; they are overlays now too,
-     * drawn by the strip at the top rather than as snackbars, because neither of them is
-     * a passing event with an action attached. See [StatusStrip] for the whole rule.
+     * The notices about playback itself (a rewind, a jump with its Undo, an item that is ready
+     * to play) are not shown here. The shell shows them, from `PlaybackNotices.kt` in `:app`,
+     * so they reach the mini player and every other screen as well. What this host shows is
+     * the answer to something pressed on this screen: a bookmark made or deleted.
      *
-     * `Indefinite` plus an explicit timeout rather than a `SnackbarDuration`: the
-     * built-in durations are four and ten seconds and neither is configurable, and a
-     * notice carrying an Undo has to stay up long enough to read a timestamp and decide.
-     * Cancelling the coroutine is what dismisses the snackbar.
-     *
-     * The trim-skip and large-seek undo used to be shown here too, from
-     * `viewModel.pendingJump`. It is now shown once, by the shell's own snackbar host in
-     * `MainActivity.kt`, so it reaches the mini player and every other screen and not
-     * only this one. Showing it here as well would put two copies of the same notice on
-     * screen at once while the full player is open.
+     * `Indefinite` plus an explicit timeout rather than a `SnackbarDuration`: the built-in
+     * durations are four and ten seconds and neither is configurable, and a notice carrying
+     * an action has to stay up long enough to read and decide. Cancelling the coroutine is
+     * what dismisses the snackbar.
      */
     val noticeMillis = settings.noticeSeconds.coerceAtLeast(1) * 1000L
-
-    LaunchedEffect(rewindNotice, noticeMillis) {
-        rewindNotice?.let {
-            withTimeoutOrNull(noticeMillis) {
-                snackbarHostState.showSnackbar(
-                    message = it,
-                    withDismissAction = true,
-                    duration = SnackbarDuration.Indefinite,
-                )
-            }
-            viewModel.dismissRewindNotice()
-        }
-    }
-
-    /*
-     * Something the listener did not choose is now loaded, and it says so.
-     *
-     * A cued suggestion carries a Play button, because a book waiting silently with no
-     * explanation is indistinguishable from playback having stopped for a reason nobody
-     * can see. One that started on its own carries only its reason — the transport
-     * already offers the way to stop it.
-     */
-    LaunchedEffect(continuation, noticeMillis) {
-        val notice = continuation ?: return@LaunchedEffect
-        val text = when {
-            notice.cued -> notice.reason?.let { "$it — ready to play" } ?: "Ready to play"
-            else -> notice.reason ?: return@LaunchedEffect
-        }
-        val result = withTimeoutOrNull(noticeMillis) {
-            snackbarHostState.showSnackbar(
-                message = text,
-                actionLabel = if (notice.cued) "Play" else null,
-                withDismissAction = true,
-                duration = SnackbarDuration.Indefinite,
-            )
-        }
-        if (result == SnackbarResult.ActionPerformed) viewModel.togglePlayPause()
-        viewModel.dismissContinuationNotice()
-    }
 
     var scrubbing by remember { mutableStateOf<Float?>(null) }
 
@@ -599,10 +549,7 @@ private fun PortraitPlayerContent(
         // The playback error and the transcoding notice used to end this column, and
         // both of them moved it: the column is centred, so a line added at the bottom
         // lifted the cover art, the title and the whole transport. They are drawn by
-        // the strip over the top of the screen instead, which is what the rewind
-        // notice above already does. The trim-skip and large-seek undo used to be a
-        // third such notice here; it is now the shell's, in `MainActivity.kt`, so it
-        // reaches the mini player too.
+        // the strip over the top of the screen instead.
     }
 }
 
@@ -611,11 +558,10 @@ private fun PortraitPlayerContent(
  * other, so the transport is never clipped off the bottom of a phone turned sideways.
  *
  * Every sheet (chapters, sleep timer, speed, bookmarks, position history) and every
- * notice this screen still owns (rewind, continuation, the transcoding status) is wired
- * at the [PlayerScreen] level and drawn as an overlay or a bottom sheet, so all of them
+ * notice this screen still owns (bookmarks, the playback error, the transcoding status) is
+ * wired at the [PlayerScreen] level and drawn as an overlay or a bottom sheet, so all of them
  * stay reachable here exactly as they do in portrait — this function only rearranges the
- * cover, the titles, the seek bar and the transport. The trim-skip and large-seek undo
- * is the shell's notice now (`MainActivity.kt`), so it is not one of these.
+ * cover, the titles, the seek bar and the transport.
  */
 @Composable
 private fun LandscapePlayerContent(

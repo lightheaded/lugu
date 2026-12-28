@@ -52,7 +52,38 @@ data class ProgressJump(
     val toSec: Double,
     /** A short phrase naming the cause, e.g. "Skipped the intro". Null for a plain jump. */
     val reason: String? = null,
+    /** When it happened, so that a notice shown late can say so. 0 until it is announced. */
+    val atMs: Long = 0L,
 )
+
+/**
+ * Whether an Undo of [jump] still undoes that jump, for an item that is now at [positionSec].
+ *
+ * The undo expects to find the item where the jump put it, or as far past that as playback at
+ * the highest speed can have taken it since. A position outside that came from something
+ * newer: another device, or a place the listener chose later. The undo must not write over it.
+ */
+fun undoesJump(jump: ProgressJump, positionSec: Double, nowMs: Long): Boolean {
+    val playedAtMostSec = (nowMs - jump.atMs).coerceAtLeast(0L) / 1000.0 * SpeedSettings.MAX
+    return positionSec >= jump.toSec - UNDO_SLACK_SEC && positionSec <= jump.toSec + playedAtMostSec + UNDO_SLACK_SEC
+}
+
+/**
+ * The same question for a stored row, when the player holds something else by now.
+ *
+ * A row that is finished passes only if it became so right after the jump. That is the skip
+ * that ended an episode. A finished mark from later is the listener's own, and it stays.
+ */
+fun undoesJump(jump: ProgressJump, row: MediaProgress, nowMs: Long): Boolean =
+    if (row.isFinished) {
+        row.lastUpdateMs - jump.atMs <= UNDO_FINISH_WINDOW_MS
+    } else {
+        undoesJump(jump, row.currentTimeSec, nowMs)
+    }
+
+/** The largest seek that brings no notice of its own, so the undo on screen is still for this jump. */
+private const val UNDO_SLACK_SEC = 120.0
+private const val UNDO_FINISH_WINDOW_MS = 60_000L
 
 /** A hold on one item's pushes, from [ProgressRepository.holdPushes]. */
 class PushHold internal constructor(internal val key: String) {
@@ -418,6 +449,17 @@ class ProgressRepository @Inject constructor(
             isFinished = false,
             force = true,
         )
+    }
+
+    /**
+     * The same undo for an item the player no longer holds. It writes nothing when the row has
+     * moved on since the jump (see [undoesJump]), or when there is no row.
+     */
+    suspend fun revertJumpIfUnmoved(account: ActiveAccount, jump: ProgressJump): Boolean {
+        val row = get(account, jump.libraryItemId, jump.episodeId) ?: return false
+        if (!undoesJump(jump, row, clock.nowMs())) return false
+        revertJump(account, jump, row.durationSec)
+        return true
     }
 
     /**

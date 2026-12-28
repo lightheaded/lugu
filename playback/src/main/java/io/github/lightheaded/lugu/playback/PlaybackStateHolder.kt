@@ -35,7 +35,17 @@ data class NowPlaying(
 )
 
 /** Why the player is holding something the listener did not pick. */
-data class ContinuationNotice(val reason: String?, val cued: Boolean)
+data class ContinuationNotice(
+    val libraryItemId: String,
+    val episodeId: String?,
+    val reason: String?,
+    val cued: Boolean,
+    /** When it happened, so that a notice shown late can say so. */
+    val atMs: Long,
+)
+
+/** "Rewound 12s", and when. */
+data class RewindNotice(val text: String, val atMs: Long)
 
 /**
  * Playback context that outlives any single MediaItem.
@@ -73,10 +83,10 @@ class PlaybackStateHolder @Inject constructor() {
     @Volatile var sleepArmedAtPositionSec: Double = 0.0
         private set
 
-    private val _rewindNotice = MutableStateFlow<String?>(null)
+    private val _rewindNotice = MutableStateFlow<RewindNotice?>(null)
 
     /** "Rewound 12s" after a resume, so an automatic correction is never invisible. */
-    val rewindNotice: StateFlow<String?> = _rewindNotice.asStateFlow()
+    val rewindNotice: StateFlow<RewindNotice?> = _rewindNotice.asStateFlow()
 
     private val _pendingJump = MutableStateFlow<ProgressJump?>(null)
 
@@ -95,23 +105,34 @@ class PlaybackStateHolder @Inject constructor() {
     val continuation: StateFlow<ContinuationNotice?> = _continuation.asStateFlow()
 
     fun set(nowPlaying: NowPlaying?) {
+        val before = _nowPlaying.value
         _nowPlaying.value = nowPlaying
+        // A notice can wait until the app is on screen, and by then another item can be
+        // loaded. "Rewound 12s" and "ready to play" are about the item they were made for.
+        val sameItem = before?.libraryItemId == nowPlaying?.libraryItemId && before?.episodeId == nowPlaying?.episodeId
+        if (!sameItem) _rewindNotice.value = null
+        _continuation.update { notice ->
+            notice?.takeIf { it.libraryItemId == nowPlaying?.libraryItemId && it.episodeId == nowPlaying.episodeId }
+        }
     }
 
     /**
      * A large seek the listener may not have meant — including one from a notification
      * button. Offered as an undo rather than silently applied.
      */
-    fun setUndoableJump(jump: ProgressJump) {
-        _pendingJump.value = jump
-    }
+    fun setUndoableJump(jump: ProgressJump) = setJump(jump)
 
     fun setJump(jump: ProgressJump?) {
-        _pendingJump.value = jump
+        _pendingJump.value = jump?.let { if (it.atMs == 0L) it.copy(atMs = System.currentTimeMillis()) else it }
     }
 
     fun clearJump() {
         _pendingJump.update { null }
+    }
+
+    /** Takes [jump] away, and leaves a newer one that came in its place. */
+    fun clearJump(jump: ProgressJump) {
+        _pendingJump.compareAndSet(jump, null)
     }
 
     fun armSleepTimer(mode: SleepMode?, atPositionSec: Double) {
@@ -134,19 +155,32 @@ class PlaybackStateHolder @Inject constructor() {
      *   plainly and no explanation is owed.
      * @param cued true when it is loaded but waiting to be started.
      */
-    fun setContinuationNotice(reason: String?, cued: Boolean) {
-        _continuation.value = ContinuationNotice(reason = reason, cued = cued)
+    fun setContinuationNotice(libraryItemId: String, episodeId: String?, reason: String?, cued: Boolean) {
+        _continuation.value = ContinuationNotice(
+            libraryItemId = libraryItemId,
+            episodeId = episodeId,
+            reason = reason,
+            cued = cued,
+            atMs = System.currentTimeMillis(),
+        )
     }
 
-    fun clearContinuationNotice() {
-        _continuation.value = null
+    /** Takes [notice] away, and leaves a newer one that came in its place. */
+    fun clearContinuationNotice(notice: ContinuationNotice) {
+        _continuation.compareAndSet(notice, null)
+    }
+
+    /** The cued item plays now, from any surface, so nothing is "ready to play" any more. */
+    fun clearCuedNotice() {
+        _continuation.update { notice -> notice?.takeIf { !it.cued } }
     }
 
     fun setRewindNotice(text: String?) {
-        _rewindNotice.value = text
+        _rewindNotice.value = text?.let { RewindNotice(it, System.currentTimeMillis()) }
     }
 
-    fun clearRewindNotice() {
-        _rewindNotice.value = null
+    /** Takes [notice] away, and leaves a newer one that came in its place. */
+    fun clearRewindNotice(notice: RewindNotice) {
+        _rewindNotice.compareAndSet(notice, null)
     }
 }

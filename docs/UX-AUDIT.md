@@ -626,9 +626,9 @@ Where: `PlayerScreen.kt:275-298`
 
 Where: `PlayerScreen.kt:416, 438, 679-691` · `player_dark.png`
 
-### The trim-skip undo is visible only inside the full player
+### ~~The trim-skip undo is visible only inside the full player~~
 
-**Status 19 November.** The shell shows it on every screen, above Home's tabs (`fix(app)`). The age of a late notice is in [#28](https://github.com/lightheaded/lugu/issues/28).
+**Done 28 December.** The shell shows it on every screen since 19 November (`fix(app)`). The "rewound" and "ready to play" notices are there too now, and a notice that shows late says when: "2 min ago". A line in the media notification is a row in [BACKLOG.md](BACKLOG.md).
 
 **Severity: high.**
 

@@ -20,7 +20,9 @@ import io.github.lightheaded.lugu.core.sync.NotificationPersistence
 import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.core.sync.PlayerSettings
 import io.github.lightheaded.lugu.core.sync.SpeedSettings
+import io.github.lightheaded.lugu.core.sync.ProgressJump
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
+import io.github.lightheaded.lugu.core.sync.undoesJump
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -191,9 +193,20 @@ class PlaybackConnection @Inject constructor(
     val rewindNotice get() = stateHolder.rewindNotice
     val continuation get() = stateHolder.continuation
 
-    fun dismissRewindNotice() = stateHolder.clearRewindNotice()
+    fun dismissRewindNotice(notice: RewindNotice) = stateHolder.clearRewindNotice(notice)
 
-    fun dismissContinuationNotice() = stateHolder.clearContinuationNotice()
+    fun dismissContinuationNotice(notice: ContinuationNotice) = stateHolder.clearContinuationNotice(notice)
+
+    /**
+     * Play on the "ready to play" notice. It starts only the item the notice names, and never
+     * pauses: the notice can be minutes old, and that item can be playing by now.
+     */
+    fun playCued(notice: ContinuationNotice) = withController {
+        val loaded = stateHolder.nowPlaying.value
+        val stillCued = loaded?.libraryItemId == notice.libraryItemId && loaded.episodeId == notice.episodeId
+        if (stillCued && !showsPause(it)) pressPlay(it)
+        stateHolder.clearContinuationNotice(notice)
+    }
 
     /**
      * Puts away a playback error that has been read.
@@ -893,8 +906,10 @@ class PlaybackConnection @Inject constructor(
     /**
      * Puts the position back where it was before a jump the listener did not ask for.
      *
-     * The revert always happens: it is addressed to the jump's own item and episode, so it
-     * writes the right progress row whatever is loaded by the time the button is pressed.
+     * The revert is addressed to the jump's own item and episode, so it writes the right
+     * progress row whatever is loaded by the time the button is pressed. The notice can be
+     * shown minutes late, so nothing is written when the position has moved on since then for
+     * another cause: see [undoesJump].
      *
      * The *seek* is guarded on the player still holding that same thing, because it is not
      * addressed to anything — it moves whatever is loaded. The notice sits on screen for
@@ -908,22 +923,24 @@ class PlaybackConnection @Inject constructor(
      * Where the item has moved on, restoring the row is still the useful half: the position
      * is right again the next time that episode is opened.
      */
-    fun undoJump() {
+    fun undoJump(jump: ProgressJump) {
         scope.launch {
-            val jump = stateHolder.pendingJump.value ?: return@launch
             val account = authRepository.account() ?: return@launch
             val loaded = stateHolder.nowPlaying.value
-            val duration = loaded?.durationSec ?: 0.0
-            withContext(Dispatchers.IO) { progressRepository.revertJump(account, jump, duration) }
             val stillLoaded = loaded != null &&
                 loaded.libraryItemId == jump.libraryItemId &&
                 loaded.episodeId == jump.episodeId
-            if (stillLoaded) seekFor(jump.fromSec, SeekReasons.RESTORE)
-            stateHolder.clearJump()
+            if (!stillLoaded) {
+                withContext(Dispatchers.IO) { progressRepository.revertJumpIfUnmoved(account, jump) }
+            } else if (undoesJump(jump, playerAbsoluteSec(), System.currentTimeMillis())) {
+                withContext(Dispatchers.IO) { progressRepository.revertJump(account, jump, loaded.durationSec) }
+                seekFor(jump.fromSec, SeekReasons.RESTORE)
+            }
+            stateHolder.clearJump(jump)
         }
     }
 
-    fun dismissJump() = stateHolder.clearJump()
+    fun dismissJump(jump: ProgressJump) = stateHolder.clearJump(jump)
 
     private fun withController(block: (MediaController) -> Unit) {
         scope.launch {

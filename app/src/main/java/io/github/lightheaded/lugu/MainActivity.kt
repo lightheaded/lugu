@@ -20,10 +20,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,9 +44,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.lightheaded.lugu.core.download.NewEpisodeIntent
-import io.github.lightheaded.lugu.core.model.formatClock
 import io.github.lightheaded.lugu.core.sync.BrowseKind
-import io.github.lightheaded.lugu.core.sync.PlayerSettings
 import io.github.lightheaded.lugu.feature.library.BrowseGroupScreen
 import io.github.lightheaded.lugu.feature.library.BrowseScreen
 import io.github.lightheaded.lugu.feature.library.CollectionScreen
@@ -73,10 +69,10 @@ import io.github.lightheaded.lugu.ui.CrashPrompt
 import io.github.lightheaded.lugu.ui.FeedbackScreen
 import io.github.lightheaded.lugu.ui.LicensesScreen
 import io.github.lightheaded.lugu.ui.LuguTheme
+import io.github.lightheaded.lugu.ui.PlaybackNotices
 import io.github.lightheaded.lugu.ui.PlaybackRecordScreen
 import io.github.lightheaded.lugu.ui.StatsScreen
 import io.github.lightheaded.lugu.ui.RequestNotificationPermission
-import io.github.lightheaded.lugu.ui.yieldCrashPrompt
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -487,17 +483,9 @@ private fun LuguApp(
     }
 
     /*
-     * The trim-skip undo, raised to the shell so it reaches the mini player and every
-     * other screen, not only the full player. `pendingJump` is `PlaybackConnection`'s one
-     * automatic-correction notice — a trim skip, a large deliberate seek, or a position
-     * adopted from another device — so hoisting its host here covers all three at once
-     * rather than requiring a second channel just for trims. See `SkipRegionEnforcer`'s
-     * KDoc on `undoFor` for why there is only the one.
-     *
-     * This `Scaffold` is composed for every route, so the same host now shows the notice
-     * and its Undo wherever the listener is. `PlayerScreen` no longer shows this notice
-     * itself, which is what stops it appearing twice while the full player is open — the
-     * shell's copy is the only one left.
+     * The notices about playback belong to the shell and not to the full player, so they show
+     * wherever the listener is: after a resume from the mini player, and after one from the
+     * notification once the app is on screen. No other host shows them, so none comes twice.
      */
     val shellSnackbarHostState = remember { SnackbarHostState() }
 
@@ -507,26 +495,7 @@ private fun LuguApp(
         snackbarHostState = shellSnackbarHostState,
         onOpenFeedback = { navController.navigate(Routes.FEEDBACK) },
     )
-    val pendingJump by playback.pendingJump.collectAsStateWithLifecycle()
-    val playerSettings by playback.settings.collectAsStateWithLifecycle(initialValue = PlayerSettings())
-    val noticeMillis = playerSettings.noticeSeconds.coerceAtLeast(1) * 1000L
-
-    LaunchedEffect(pendingJump, noticeMillis) {
-        pendingJump?.let { pending ->
-            // The crash offer waits for an answer, and this notice cannot wait behind it.
-            shellSnackbarHostState.yieldCrashPrompt()
-            val result = withTimeoutOrNull(noticeMillis) {
-                shellSnackbarHostState.showSnackbar(
-                    message = "${pending.reason ?: "Jumped"} from " +
-                        "${formatClock(pending.fromSec)} to ${formatClock(pending.toSec)}",
-                    actionLabel = "Undo",
-                    withDismissAction = true,
-                    duration = SnackbarDuration.Indefinite,
-                )
-            }
-            if (result == SnackbarResult.ActionPerformed) playback.undoJump() else playback.dismissJump()
-        }
-    }
+    PlaybackNotices(snackbarHostState = shellSnackbarHostState, playback = playback)
 
     /*
      * Whatever is playing outlives the screen it was started from, so the mini player

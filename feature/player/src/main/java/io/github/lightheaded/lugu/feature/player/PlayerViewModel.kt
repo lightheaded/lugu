@@ -83,9 +83,6 @@ class PlayerViewModel @Inject constructor(
 
     val state = connection.state
     val nowPlaying = connection.nowPlaying
-    val pendingJump = connection.pendingJump
-    val rewindNotice = connection.rewindNotice
-    val continuation = connection.continuation
     val sleepTimer = connection.sleepTimer
     val positionHistory = connection.observePositionHistory()
     val settings = connection.settings
@@ -359,14 +356,6 @@ class PlayerViewModel @Inject constructor(
         if (bookmark.libraryItemId != itemId) return@withBookmarkableItem
         bookmarkRepository.add(active, itemId, bookmark.timeSec.toDouble(), bookmark.title)
     }
-
-    fun undoJump() = connection.undoJump()
-
-    fun dismissJump() = connection.dismissJump()
-
-    fun dismissRewindNotice() = connection.dismissRewindNotice()
-
-    fun dismissContinuationNotice() = connection.dismissContinuationNotice()
 
     fun dismissError() = connection.dismissError()
 
