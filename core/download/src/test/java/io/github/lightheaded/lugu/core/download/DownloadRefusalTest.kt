@@ -80,6 +80,6 @@ class DownloadRefusalTest {
         // The gigabyte figure is formatted with a decimal separator the device chooses,
         // so it is asserted around rather than through.
         assertThat(text).startsWith("Needs 56 MB, and 600 MB of the ")
-        assertThat(text).endsWith("GB cap is already used. Raise the cap in Settings, or remove a download.")
+        assertThat(text).endsWith("GB cap is already used. Raise the cap on the Downloads page, or remove a download.")
     }
 }

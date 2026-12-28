@@ -18,7 +18,7 @@ class DownloadRowStatusTest {
 
     private val capMessage =
         "Stopped: downloads have reached the 8 GB cap, with 7.6 GB used. What has already " +
-            "been fetched is kept. Raise the cap in Settings, or remove a download, then " +
+            "been fetched is kept. Raise the cap on the Downloads page, or remove a download, then " +
             "start this again."
 
     private fun download(
@@ -104,7 +104,7 @@ class DownloadRowStatusTest {
 
         assertThat(status.line).isEqualTo("Stopped: downloads have reached the 8 GB cap…")
         assertThat(status.hasMore).isTrue()
-        assertThat(status.full).contains("Raise the cap in Settings")
+        assertThat(status.full).contains("Raise the cap on the Downloads page")
     }
 
     @Test

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -221,16 +220,19 @@ fun DownloadsScreen(
         if (state.downloads.isEmpty()) {
             // Before the mirror answers, empty means unknown, not "nothing downloaded".
             if (state.loaded) {
-                Box(
-                    Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "Nothing downloaded yet.\n\nDownload a book from its page and it will play " +
-                            "with no connection at all.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Column(Modifier.fillMaxSize().padding(padding)) {
+                    StorageHeader(state, onSetCap = viewModel::setStorageCap)
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth().padding(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Nothing downloaded yet.\n\nDownload a book from its page and it will play " +
+                                "with no connection at all.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             return@Scaffold
@@ -244,36 +246,7 @@ fun DownloadsScreen(
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             item {
-                Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-                    Text(
-                        "${formatBytes(state.bytesUsed)} of ${formatBytes(state.settings.storageCapBytes)}",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { state.fractionOfCap },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "${state.complete.size} ready to play offline",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    // On its own line, below the bar, and never inside the cap figure.
-                    // This is audio kept from streaming: it was not asked for, it does not
-                    // count against the allowance, and it is dropped oldest-first on its
-                    // own bound. Putting it inside the cap total would be a number beside
-                    // the allowance that the allowance does not govern.
-                    if (state.retainedStreamBytes > 0) {
-                        Text(
-                            "${formatBytes(state.retainedStreamBytes)} kept from streaming, " +
-                                "outside the cap",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                StorageHeader(state, onSetCap = viewModel::setStorageCap)
                 HorizontalDivider()
                 ListControlsBar(
                     query = state.query,

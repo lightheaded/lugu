@@ -274,7 +274,7 @@ class DownloadsViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     private val libraryPrefs: LibraryPrefs,
     progressRepository: ProgressRepository,
-    downloadPrefs: DownloadPrefs,
+    private val downloadPrefs: DownloadPrefs,
     playbackPrefs: PlaybackPrefs,
 ) : ViewModel() {
 
@@ -387,6 +387,11 @@ class DownloadsViewModel @Inject constructor(
 
     fun setFilter(value: ListFilter) {
         viewModelScope.launch { libraryPrefs.setDownloadFilter(value) }
+    }
+
+    /** The same setting as in Settings. A lower cap deletes nothing. */
+    fun setStorageCap(bytes: Long) {
+        viewModelScope.launch { downloadPrefs.setStorageCapBytes(bytes) }
     }
 
     fun toggleSelection(key: String) {

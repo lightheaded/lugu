@@ -69,7 +69,7 @@ class StorageCapTest {
         assertThat(text).contains("8.0 GB cap")
         assertThat(text).contains("8.0 GB used")
         assertThat(text).contains("already been fetched is kept")
-        assertThat(text).contains("Raise the cap in Settings")
+        assertThat(text).contains("Raise the cap on the Downloads page")
     }
 
     /**

@@ -77,7 +77,7 @@ internal object StorageCap {
     fun stoppedMessage(bytesOnDisk: Long, capBytes: Long): String =
         "Stopped: downloads have reached the ${formatBytes(capBytes)} cap, with " +
             "${formatBytes(bytesOnDisk)} used. What has already been fetched is kept. Raise " +
-            "the cap in Settings, or remove a download, then start this again."
+            "the cap on the Downloads page, or remove a download, then start this again."
 
     /**
      * Bytes that count toward the cap, with a pending delete's bytes already taken out.

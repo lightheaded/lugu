@@ -68,7 +68,7 @@ data class DownloadSettings(
 
         const val DEFAULT_CAP_BYTES = 8L * 1024 * 1024 * 1024
 
-        /** Offered as one-tap choices in settings. */
+        /** The choices in Settings and on the Downloads page. */
         val CAP_CHOICES_BYTES = listOf(
             2L * 1024 * 1024 * 1024,
             4L * 1024 * 1024 * 1024,

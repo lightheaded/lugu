@@ -150,7 +150,7 @@ class DownloadRefusedException(val refusal: DownloadRefusal) : Exception(describ
                 "Needs ${formatBytes(refusal.neededBytes)}, and " +
                     "${formatBytes(refusal.usedBytes)} of the " +
                     "${formatBytes(refusal.capBytes)} cap is already used. Raise the cap " +
-                    "in Settings, or remove a download."
+                    "on the Downloads page, or remove a download."
 
             DownloadRefusal.NoAudioFiles -> "The server lists no audio files for this item."
 
