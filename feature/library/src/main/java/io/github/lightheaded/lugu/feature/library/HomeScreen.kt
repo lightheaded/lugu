@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.formatLengthCompact
 import io.github.lightheaded.lugu.core.sync.ShelfKind
@@ -151,8 +152,8 @@ fun HomeScreen(
      */
     snackbarHost: @Composable () -> Unit = {},
     /**
-     * Opens the player for what is already loaded. A tap on the Continue card for the
-     * loaded thing comes here instead of [onPlay], which would start it again.
+     * Not used. A tap on a card opens its page, also for the thing that is loaded, and the
+     * mini player is the way to the player.
      */
     onOpenPlayer: () -> Unit = {},
 ) {
@@ -233,15 +234,19 @@ fun HomeScreen(
                         playingNow = playingNow,
                         coverUrlFor = { viewModel.coverUrl(it) },
                         onOpenItem = onOpenItem,
+                        onOpenEpisode = onOpenEpisode,
                         onPlay = onPlay,
                         onTogglePlayPause = viewModel::togglePlayPause,
-                        onOpenPlayer = onOpenPlayer,
                         onOpenShelf = { kind ->
                             // "See all" lands on the shelf's kind of thing and nothing else:
                             // an old search would narrow it without saying so, and an old
-                            // scroll position would start it in the middle.
+                            // scroll position would start it in the middle. A shelf holds
+                            // items, so a podcast library shows its grid and not its
+                            // episode list.
                             libraryViewModel.onQueryChange("")
+                            libraryViewModel.setShowsPodcastGrid(true)
                             libraryViewModel.setFilter(kind.libraryFilter())
+                            kind.librarySort()?.let(libraryViewModel::setSort)
                             scope.launch { libraryGridState.scrollToItem(0) }
                             chosen = HomeTab.LIBRARY
                         },
@@ -304,10 +309,28 @@ private fun StartTab.toHomeTab(): HomeTab = when (this) {
  * that shelves set to span every library land in a grid scoped to the selected one,
  * which is the grid's standing rule rather than something the jump changes.
  */
-private fun ShelfKind.libraryFilter(): ListFilter = when (this) {
+internal fun ShelfKind.libraryFilter(): ListFilter = when (this) {
     ShelfKind.CONTINUE, ShelfKind.ALMOST_FINISHED, ShelfKind.PICK_IT_BACK_UP -> ListFilter.IN_PROGRESS
+    ShelfKind.RECENTLY_ADDED -> ListFilter.ALL
     ShelfKind.DOWNLOADED -> ListFilter.DOWNLOADED
     ShelfKind.NEXT_IN_SERIES, ShelfKind.SHORT_LISTENS -> ListFilter.UNPLAYED
+}
+
+/**
+ * The Library sort that a shelf needs to be recognised there, or null to keep the current one.
+ *
+ * "Recently added" is an order and not a filter, so without its sort "See all" is only the
+ * whole library. The other shelves are filters, and the sort is the listener's own choice.
+ */
+internal fun ShelfKind.librarySort(): ItemSort? = when (this) {
+    ShelfKind.RECENTLY_ADDED -> ItemSort.ADDED
+    ShelfKind.CONTINUE,
+    ShelfKind.NEXT_IN_SERIES,
+    ShelfKind.ALMOST_FINISHED,
+    ShelfKind.DOWNLOADED,
+    ShelfKind.PICK_IT_BACK_UP,
+    ShelfKind.SHORT_LISTENS,
+    -> null
 }
 
 /**
@@ -315,7 +338,7 @@ private fun ShelfKind.libraryFilter(): ListFilter = when (this) {
  *
  * Resuming is the commonest thing anyone does here and used to cost four steps — open,
  * find, scroll, tap, play — so the most recently played item gets the top of the screen
- * and a single tap.
+ * and a play button of its own.
  */
 @Composable
 private fun HomeTabContent(
@@ -323,23 +346,27 @@ private fun HomeTabContent(
     playingNow: PlayingNow?,
     coverUrlFor: (String) -> String?,
     onOpenItem: (String) -> Unit,
+    onOpenEpisode: (itemId: String, episodeId: String) -> Unit,
     onPlay: (itemId: String, episodeId: String?) -> Unit,
     onTogglePlayPause: () -> Unit,
-    onOpenPlayer: () -> Unit,
     onOpenShelf: (ShelfKind) -> Unit,
     listState: LazyListState,
     modifier: Modifier = Modifier,
 ) {
-    // A tap on a shelf card means "carry on" for anything already started, and "tell me
-    // about this" for anything not. It is a judgement call: opening the page for a book
-    // someone is halfway through adds a step to the one action they almost certainly
-    // wanted, while playing something unheard on a single tap is a surprise nobody asked
-    // for. The card states the rule itself — see [ShelfCard.tapResumes], which is also
-    // what draws the play badge, so the badge and the tap cannot drift apart. The episode
-    // id comes from the card itself, so a podcast episode on the continue shelf plays
-    // that episode rather than the top of the feed.
+    // A tap on a card opens a page and never starts audio, whatever the card is and however
+    // far in the listener is. The same tap used to play one card and open the next, and
+    // nobody could tell which. The episode id comes from the card, so an episode opens its
+    // own page and not the show.
     val onOpenCard: (ShelfCard) -> Unit = { card ->
-        if (card.tapResumes) onPlay(card.itemId, card.episodeId) else onOpenItem(card.itemId)
+        val episodeId = card.episodeId
+        if (episodeId != null) onOpenEpisode(card.itemId, episodeId) else onOpenItem(card.itemId)
+    }
+
+    // The one place on Home that starts audio, and only a play button calls it. A card that
+    // is already loaded gets the transport; anything else gets a start. A start sent to what
+    // is already playing would resolve the session again and buffer from the resume point.
+    val onPlayPauseCard: (ShelfCard) -> Unit = { card ->
+        if (playingNow?.isLoaded(card) == true) onTogglePlayPause() else onPlay(card.itemId, card.episodeId)
     }
 
     LazyColumn(
@@ -358,23 +385,8 @@ private fun HomeTabContent(
                     card = card,
                     coverUrl = coverUrlFor(card.itemId),
                     isPlaying = loaded?.isPlaying == true,
-                    // The body still means "carry on with this". For the thing already
-                    // loaded, carrying on is a resume if it is paused and the player either
-                    // way, never a new start: that would buffer it again from the resume.
-                    onResume = {
-                        if (loaded == null) {
-                            onPlay(card.itemId, card.episodeId)
-                        } else {
-                            if (!loaded.isPlaying) onTogglePlayPause()
-                            onOpenPlayer()
-                        }
-                    },
-                    // A card that is already loaded gets the transport; anything else gets
-                    // a start. Sending a start to what is already playing would resolve the
-                    // session again and buffer from the beginning of the resume.
-                    onPlayPause = {
-                        if (loaded != null) onTogglePlayPause() else onPlay(card.itemId, card.episodeId)
-                    },
+                    onOpen = { onOpenCard(card) },
+                    onPlayPause = { onPlayPauseCard(card) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
@@ -401,8 +413,10 @@ private fun HomeTabContent(
                 cards = shelf.cards,
                 coverUrlFor = coverUrlFor,
                 onOpenCard = onOpenCard,
+                onPlayPauseCard = onPlayPauseCard,
                 onMore = { onOpenShelf(shelf.kind) },
                 hasMore = shelf.hasMore,
+                playingNow = playingNow,
             )
         }
 
@@ -431,7 +445,7 @@ private fun HomeTabContent(
 }
 
 /**
- * The one-tap way back into whatever was last playing.
+ * The way back into whatever was last playing, with a play button of its own.
  *
  * Deliberately larger than a shelf card and above the shelves: it is a single thing rather
  * than a list because the answer to "where was I" is singular, and anything that makes
@@ -440,19 +454,19 @@ private fun HomeTabContent(
  *
  * [isPlaying] means "this card is what the player has loaded, and it is running" — the
  * caller decides that, because deciding it needs the episode id as well as the item id.
- * The button is the only playing-aware part: the card as a whole still means "carry on
- * with this", which is the same request whether or not it is already under way.
+ * The button is the only part that plays or pauses. A tap anywhere else is [onOpen], which
+ * opens the page of the episode or the book, whether or not it is already playing.
  */
 @Composable
 internal fun ContinueCard(
     card: ShelfCard,
     coverUrl: String?,
     isPlaying: Boolean,
-    onResume: () -> Unit,
+    onOpen: () -> Unit,
     onPlayPause: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.fillMaxWidth().clickable(onClick = onResume)) {
+    Card(modifier = modifier.fillMaxWidth().clickable(onClickLabel = "open", onClick = onOpen)) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -2,7 +2,10 @@ package io.github.lightheaded.lugu.feature.library
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,18 +21,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,12 +50,10 @@ import coil3.compose.AsyncImage
  * episode of a podcast, and a card headed with the name of the show would be the same card
  * three times over for somebody with three episodes on the go.
  *
- * [playsOnTap] is the caller saying that a tap on this card starts audio, and the card
- * saying so back to the reader as a play badge on the cover. Two cards side by side on a
- * shelf used to do different things — one resumed, one opened a page — with nothing on
- * either to say which; audio with no warning is a surprise, and a page where a play was
- * expected is a broken promise. The badge is the warning, and the click label says the
- * same thing to TalkBack, which cannot see a badge.
+ * A tap on the card opens a page and never starts audio. Audio starts only from a button
+ * that says so. [onPlayPause] puts that button on the cover, and null leaves it out.
+ * [isPlaying] means that this card is what the player has loaded and that it runs, so the
+ * button shows Pause. The caller decides that, because it needs the episode id too.
  *
  * [isDownloaded] puts a small badge in the top corner: the item plays without a network.
  * It defaults to the row's own flag, which only the Library grid fills in today.
@@ -65,12 +69,13 @@ internal fun ItemCard(
     title: String = row.item.title,
     subtitle: String? = row.item.authorName,
     onLongClick: (() -> Unit)? = null,
-    playsOnTap: Boolean = false,
+    onPlayPause: (() -> Unit)? = null,
+    isPlaying: Boolean = false,
     isDownloaded: Boolean = row.isDownloaded,
 ) {
     Column(
         modifier = modifier.combinedClickable(
-            onClickLabel = if (playsOnTap) "play" else "open",
+            onClickLabel = "open",
             onLongClick = onLongClick,
             onClick = onClick,
         ),
@@ -96,7 +101,7 @@ internal fun ItemCard(
             )
             if (row.isFinished) {
                 // A finished book gets a tick, not a bar: a full bar and a 97% bar look
-                // the same at this size. Bottom start, clear of the play badge.
+                // the same at this size. Bottom start, clear of the play button.
                 CoverBadge(
                     icon = Icons.Default.Check,
                     description = row.progressDescription,
@@ -128,26 +133,14 @@ internal fun ItemCard(
                     modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
                 )
             }
-            if (playsOnTap) {
-                // Above the progress strip rather than over it: both facts are drawn at
-                // the bottom edge, and the badge covering the bar would hide the very
-                // progress that makes this card resume. The icon is decorative to
-                // TalkBack — the click label already says "play" where it matters.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = 9.dp)
-                        .size(28.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+            if (onPlayPause != null) {
+                CoverPlayButton(
+                    title = title,
+                    isPlaying = isPlaying,
+                    isFinished = row.isFinished,
+                    onClick = onPlayPause,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
             }
             if (isSelected) {
                 // A scrim over the whole cover and a tick in the middle of it. An outline
@@ -183,6 +176,61 @@ internal fun ItemCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * The play button in the bottom corner of a cover.
+ *
+ * The touch target is 48dp and the disc in it is 28dp: a finger needs the first, and a
+ * cover this size has no room for the second to be larger. The disc sits above the
+ * progress strip, because both are at the bottom edge and a covered strip hides how far
+ * in the listener is. The ripple is drawn on the disc only, for the same reason.
+ *
+ * It is a clickable of its own inside the clickable card. Compose does not merge such a
+ * node into its parent, so TalkBack stops on the button separately, and the card's own
+ * description stays the bare title that the harness looks for.
+ */
+@Composable
+private fun CoverPlayButton(
+    title: String,
+    isPlaying: Boolean,
+    isFinished: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.BottomEnd,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(end = 6.dp, bottom = 9.dp)
+                .size(28.dp)
+                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                .indication(interactionSource, ripple(bounded = false, radius = 14.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (isPlaying) Icons.Default.Pause else playIcon(isFinished),
+                contentDescription = when {
+                    isPlaying -> "Pause $title"
+                    // A finished item starts again at 0, so "Resume" is not true for it.
+                    isFinished -> rowPlayDescription(title, isFinished = true)
+                    else -> "Resume $title"
+                },
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(20.dp),
             )
         }
     }

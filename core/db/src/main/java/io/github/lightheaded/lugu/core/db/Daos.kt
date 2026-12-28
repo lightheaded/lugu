@@ -489,6 +489,29 @@ interface LibraryItemDao {
     fun observeSearchable(serverId: String, userId: String, libraryIds: List<String>): Flow<List<ItemSearchRow>>
 
     /**
+     * What the server got last, newest first, books and podcasts alike.
+     *
+     * Listening state is left out on purpose: the question is what is new, and a book that
+     * was started the day it arrived is still new. A scan can add many items in the same
+     * moment, so the id breaks a tie. Without it, the row could change its order on each read.
+     */
+    @Query(
+        """
+        SELECT i.* FROM library_item i
+        WHERE i.serverId = :serverId AND i.userId = :userId
+          AND (:libraryId IS NULL OR i.libraryId = :libraryId)
+        ORDER BY i.addedAtMs DESC, i.id
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentlyAdded(
+        serverId: String,
+        userId: String,
+        libraryId: String? = null,
+        limit: Int = 50,
+    ): Flow<List<LibraryItemEntity>>
+
+    /**
      * Almost finished: past the threshold but not marked done. These are the ones worth
      * an hour on a commute to clear, and the ones easiest to forget about.
      */

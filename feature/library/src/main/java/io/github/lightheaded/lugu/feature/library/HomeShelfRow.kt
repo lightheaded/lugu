@@ -29,11 +29,14 @@ import androidx.compose.ui.unit.dp
 /**
  * One shelf.
  *
- * The tap handler takes the whole card rather than an id because what a tap means depends
- * on how far into the thing the listener already is, and the shelf is not the place to
- * decide that. Keyed on [ShelfCard.key] rather than on the item id: the continue shelf
- * lists episodes, so one podcast can be on it several times, and a duplicate key is a
- * crash in Compose rather than a card that merely looks wrong.
+ * The handlers take the whole card rather than an id, because a card can be one episode of
+ * a podcast, and the item id alone does not say which. A tap on a card opens its page.
+ * [onPlayPauseCard] is the button on the cover, which only a card with
+ * [ShelfCard.hasPlayButton] has.
+ *
+ * Keyed on [ShelfCard.key] rather than on the item id: the continue shelf lists episodes,
+ * so one podcast can be on it several times, and a duplicate key is a crash in Compose
+ * rather than a card that merely looks wrong.
  *
  * [onMore] is where the rest of this shelf lives — the Library tab, filtered to the same
  * kind of thing. It is reachable from the header at one end and, when [hasMore] says the
@@ -47,9 +50,11 @@ internal fun ShelfRowView(
     cards: List<ShelfCard>,
     coverUrlFor: (String) -> String?,
     onOpenCard: (ShelfCard) -> Unit,
+    onPlayPauseCard: (ShelfCard) -> Unit,
     modifier: Modifier = Modifier,
     onMore: (() -> Unit)? = null,
     hasMore: Boolean = false,
+    playingNow: PlayingNow? = null,
 ) {
     if (cards.isEmpty()) return
     Column(modifier = modifier) {
@@ -86,7 +91,8 @@ internal fun ShelfRowView(
                     onClick = { onOpenCard(card) },
                     title = card.title,
                     subtitle = card.secondary,
-                    playsOnTap = card.tapResumes,
+                    onPlayPause = if (card.hasPlayButton) ({ onPlayPauseCard(card) }) else null,
+                    isPlaying = playingNow?.isLoaded(card) == true && playingNow.isPlaying,
                     modifier = Modifier.width(140.dp),
                 )
             }

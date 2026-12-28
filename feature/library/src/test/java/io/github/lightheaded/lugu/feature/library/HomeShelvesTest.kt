@@ -3,7 +3,9 @@ package io.github.lightheaded.lugu.feature.library
 import com.google.common.truth.Truth.assertThat
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.download.DownloadStatus
+import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.LibraryItem
+import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.Shelf
 import io.github.lightheaded.lugu.core.sync.ShelfEntry
@@ -87,6 +89,13 @@ class HomeShelvesTest {
         // Eleven entries, one of them on the card: ten are left, and ten fit.
         assertThat(rows.single().cards).hasSize(10)
         assertThat(rows.single().hasMore).isFalse()
+    }
+
+    @Test
+    fun `see all of recently added is the whole library by date, and no other shelf sorts`() {
+        assertThat(ShelfKind.RECENTLY_ADDED.libraryFilter()).isEqualTo(ListFilter.ALL)
+        assertThat(ShelfKind.RECENTLY_ADDED.librarySort()).isEqualTo(ItemSort.ADDED)
+        assertThat((ShelfKind.entries - ShelfKind.RECENTLY_ADDED).mapNotNull { it.librarySort() }).isEmpty()
     }
 
     @Test

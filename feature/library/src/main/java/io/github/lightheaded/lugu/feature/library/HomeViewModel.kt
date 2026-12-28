@@ -73,14 +73,13 @@ data class ShelfCard(
     val row: LibraryRow get() = LibraryRow(entry.item, progress, isDownloaded = isDownloaded)
 
     /**
-     * Whether a tap on this card resumes playback rather than opening the item's page.
+     * Whether the cover carries a play button.
      *
-     * The judgement is the home tab's — a tap means "carry on" for anything already
-     * started and "tell me about this" for anything not — but it lives on the card so the
-     * play badge the card wears and the tap the screen handles read one rule. Stated in
-     * two places, the badge would eventually promise a play the tap does not do.
+     * Only something already started has one, because there the wish to go on is likely
+     * enough to earn a place on the cover. A tap on the card itself opens a page on every
+     * card, started or not.
      */
-    val tapResumes: Boolean get() = progress != null
+    val hasPlayButton: Boolean get() = progress != null
 
     private val playedDurationSec: Double
         get() = entry.playedDurationSec.takeIf { it > 0.0 } ?: entry.item.durationSec
@@ -319,6 +318,7 @@ class HomeViewModel @Inject constructor(
      * Only ever called for the card that is already loaded in the player, so this is a
      * transport command rather than a request to start something. Starting a fresh play
      * for the thing already playing would drop the position it is at and buffer again.
+     * The Continue card and the play buttons on the shelf covers both come here.
      */
     fun togglePlayPause() = playback.togglePlayPause()
 }

@@ -173,6 +173,41 @@ class ShelfQueryTest {
         assertThat(rows.map { it.id }).containsExactly("short")
     }
 
+    @Test
+    fun `recently added is newest first, of both kinds, whatever was listened to`() = runTest {
+        db.libraryItemDao().upsertAll(
+            listOf(
+                item("old", addedAtMs = 100),
+                item("finished", addedAtMs = 400),
+                item("pod", mediaType = "PODCAST", addedAtMs = 300),
+                // One scan adds many items in the same moment: the id decides.
+                item("tie-b", addedAtMs = 200),
+                item("tie-a", addedAtMs = 200),
+            ),
+        )
+        db.progressDao().upsert(progress("finished", 1.0, isFinished = true))
+
+        val rows = db.libraryItemDao().observeRecentlyAdded(serverId, userId).first()
+
+        assertThat(rows.map { it.id }).containsExactly("finished", "pod", "tie-a", "tie-b", "old").inOrder()
+    }
+
+    @Test
+    fun `recently added stays in its account and stops at the limit`() = runTest {
+        db.libraryItemDao().upsertAll(
+            listOf(
+                item("a", addedAtMs = 100),
+                item("b", addedAtMs = 200),
+                item("c", addedAtMs = 300),
+                item("other", addedAtMs = 400).copy(userId = "someone-else"),
+            ),
+        )
+
+        val rows = db.libraryItemDao().observeRecentlyAdded(serverId, userId, limit = 2).first()
+
+        assertThat(rows.map { it.id }).containsExactly("c", "b").inOrder()
+    }
+
     /**
      * The case the parsed sequence column exists for. Ordered by name, "#10" sorts before
      * "#2", so a shelf reading the name would recommend book ten to someone who has just
@@ -352,6 +387,10 @@ class ShelfQueryTest {
         assertThat(dao.observeContinueListening(serverId, userId).first().map { it.id })
             .containsExactly("book", "pod")
 
+        assertThat(dao.observeRecentlyAdded(serverId, userId, "lib2").first().map { it.id })
+            .containsExactly("pod")
+        assertThat(dao.observeRecentlyAdded(serverId, userId).first().map { it.id })
+            .containsExactly("book", "pod")
         assertThat(dao.observeDownloaded(serverId, userId, "lib2").first().map { it.id })
             .containsExactly("pod")
         assertThat(dao.observeStale(serverId, userId, staleBeforeMs = now + 1, libraryId = "lib1")

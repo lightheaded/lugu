@@ -42,12 +42,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.google.common.truth.Truth.assertThat
 import io.github.lightheaded.lugu.core.db.BrowseGroup
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.download.DownloadStatus
@@ -118,6 +121,33 @@ class LibraryScreensScreenshotTest {
     @Test
     fun `the home tab reads correctly in the dark`() {
         capture("home_tab_dark", dark = true) { HomeShellPreview(libraryTab = false) }
+    }
+
+    /** Not a picture: the button and the card under it are two things to press. */
+    @Test
+    fun `a tap on a shelf card opens it, and only its button plays`() {
+        val card = CONTINUE_CARDS[2]
+        val opened = mutableListOf<String>()
+        val played = mutableListOf<String>()
+        compose.setContent {
+            ScreenshotTheme(dark = false) {
+                ShelfRowView(
+                    title = ShelfKind.CONTINUE.label,
+                    cards = listOf(card),
+                    coverUrlFor = { null },
+                    onOpenCard = { opened += it.key },
+                    onPlayPauseCard = { played += it.key },
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription(card.title).performClick()
+        assertThat(opened).containsExactly(card.key)
+        assertThat(played).isEmpty()
+
+        compose.onNodeWithContentDescription("Resume ${card.title}").performClick()
+        assertThat(opened).hasSize(1)
+        assertThat(played).containsExactly(card.key)
     }
 
     @Test
@@ -549,27 +579,28 @@ private fun HomeTabPreview() {
                 card = CONTINUE_CARDS.first(),
                 coverUrl = null,
                 isPlaying = true,
-                onResume = {},
+                onOpen = {},
                 onPlayPause = {},
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
         item {
-            // Every card here is part-heard, so every cover wears the play badge — the
-            // warning that a tap starts audio. The header chevron is on every shelf,
-            // because every shelf links to the Library tab.
+            // Every card here is part-heard, so every cover has the play button, which is
+            // the only part of a card that starts audio. The header chevron is on every
+            // shelf, because every shelf links to the Library tab.
             // Without its head: the card above shows that one, as `homeShelves` rules.
             ShelfRowView(
                 title = ShelfKind.CONTINUE.label,
                 cards = CONTINUE_CARDS.drop(1),
                 coverUrlFor = { null },
                 onOpenCard = {},
+                onPlayPauseCard = {},
                 onMore = {},
             )
         }
         item {
             // The counterpart: nothing on a next-in-series shelf has been started, so no
-            // card carries a badge and a tap opens the book's page. One card rather than
+            // card carries a play button and a tap opens the book's page. One card and not
             // three, so the "See all" tile a truncated row grows at its end sits inside
             // the frame — at the row's real length it is exactly the part of the screen
             // a baseline cannot reach.
@@ -578,6 +609,7 @@ private fun HomeTabPreview() {
                 cards = GRID_BOOKS.drop(1).filter { it.progress == null }.take(1).map(::card),
                 coverUrlFor = { null },
                 onOpenCard = {},
+                onPlayPauseCard = {},
                 onMore = {},
                 hasMore = true,
             )
@@ -599,7 +631,7 @@ private fun ContinueCardStatesPreview() {
             card = CONTINUE_CARDS.first(),
             coverUrl = null,
             isPlaying = true,
-            onResume = {},
+            onOpen = {},
             onPlayPause = {},
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
@@ -607,7 +639,7 @@ private fun ContinueCardStatesPreview() {
             card = CONTINUE_CARDS[1],
             coverUrl = null,
             isPlaying = false,
-            onResume = {},
+            onOpen = {},
             onPlayPause = {},
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )

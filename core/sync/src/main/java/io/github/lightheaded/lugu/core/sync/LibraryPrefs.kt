@@ -52,9 +52,9 @@ data class LibrarySettings(
      * The order shelves appear in, and which of them appear at all.
      *
      * Stored as a list of names rather than as positions, so a shelf added in a later
-     * version simply is not in the list and falls back to its declared position instead of
-     * silently taking someone else's. Anything absent from [shelfOrder] keeps the order it
-     * is declared in; anything in [hiddenShelves] is not shown at all.
+     * version simply is not in the stored list. Such a shelf goes in after the shelf it is
+     * declared after, see [withUnplacedShelves]. Empty means the declared order. Anything in
+     * [hiddenShelves] is not shown at all.
      *
      * Worth the storage because the alternative is scrolling past five rows to reach the
      * one you always want, every session (upstream app#743).
@@ -138,16 +138,36 @@ data class LibrarySettings(
     /**
      * Applies the stored order and the hidden set to shelves as declared.
      *
-     * Declared order is the fallback for anything the stored list has never heard of, so a
-     * shelf added in a later version appears where its author put it rather than at the
-     * end or, worse, in a position someone else's preference chose for it.
+     * A shelf that the stored list has never heard of goes in after its nearest declared
+     * predecessor, or first if it has none. At the end of the list, a shelf added in a later
+     * version is one that nobody who arranged their shelves ever finds.
+     *
+     * The places are given out before the hidden shelves are taken away. A hidden shelf thus
+     * keeps its place, and a switch of one shelf never moves another.
      */
     fun <T> arrangeShelves(declared: List<T>, nameOf: (T) -> String): List<T> {
-        val visible = declared.filter { nameOf(it) !in hiddenShelves }
-        if (shelfOrder.isEmpty()) return visible
-        val known = shelfOrder.withIndex().associate { (index, name) -> name to index }
-        return visible.sortedBy { known[nameOf(it)] ?: (shelfOrder.size + declared.indexOf(it)) }
+        val order = withUnplacedShelves(shelfOrder, declared.map(nameOf))
+        return declared
+            .filter { nameOf(it) !in hiddenShelves }
+            .sortedBy { order.indexOf(nameOf(it)) }
     }
+}
+
+/**
+ * The [stored] shelf order with each shelf of [declared] that it does not name put in.
+ *
+ * An unplaced shelf goes in directly after the shelf declared before it, or first if it is
+ * the first one declared. The walk is in declared order, so that shelf always has a place
+ * by then. Stored names that are no longer declared stay where they are and do no harm.
+ */
+internal fun withUnplacedShelves(stored: List<String>, declared: List<String>): List<String> {
+    val order = stored.toMutableList()
+    declared.forEachIndexed { index, name ->
+        if (name !in order) {
+            order.add(if (index == 0) 0 else order.indexOf(declared[index - 1]) + 1, name)
+        }
+    }
+    return order
 }
 
 /**
@@ -288,7 +308,12 @@ class LibraryPrefs @Inject constructor(
         hiddenMediaTypes = this[HIDDEN_TYPES]?.toMediaTypes() ?: emptySet(),
         selectedLibraryId = this[SELECTED_LIBRARY],
         startTab = StartTab.fromId(this[START_TAB]),
-        shelfOrder = this[SHELF_ORDER]?.toNames().orEmpty(),
+        // Completed here, against every shelf there is. Home arranges only the shelves that
+        // have something on them, and Settings arranges and moves all of them. With gaps in
+        // the order, the two could give a new shelf two different places.
+        shelfOrder = this[SHELF_ORDER]?.toNames().orEmpty().let { stored ->
+            if (stored.isEmpty()) stored else withUnplacedShelves(stored, ShelfKind.entries.map { it.name })
+        },
         hiddenShelves = this[HIDDEN_SHELVES]?.toNames()?.toSet().orEmpty(),
         shelvesFollowLibrary = this[SHELVES_FOLLOW_LIBRARY] ?: true,
         itemSort = ItemSort.fromId(this[ITEM_SORT]),

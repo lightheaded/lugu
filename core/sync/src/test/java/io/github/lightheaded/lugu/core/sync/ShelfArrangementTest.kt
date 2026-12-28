@@ -52,6 +52,62 @@ class ShelfArrangementTest {
     }
 
     @Test
+    fun `a new shelf goes in after the shelf it is declared after`() {
+        // Somebody moved Downloaded to the top before "Recently added" existed.
+        val stored = listOf(ShelfKind.DOWNLOADED) +
+            (declared - ShelfKind.DOWNLOADED - ShelfKind.RECENTLY_ADDED)
+        val settings = LibrarySettings(shelfOrder = stored.map { it.name })
+
+        val arranged = settings.arrangeShelves(declared) { it.name }
+
+        assertThat(arranged.take(4)).containsExactly(
+            ShelfKind.DOWNLOADED,
+            ShelfKind.CONTINUE,
+            ShelfKind.RECENTLY_ADDED,
+            ShelfKind.NEXT_IN_SERIES,
+        ).inOrder()
+    }
+
+    @Test
+    fun `an unplaced shelf with no predecessor goes first`() {
+        val settings = LibrarySettings(shelfOrder = listOf("C", "B"))
+
+        assertThat(settings.arrangeShelves(listOf("A", "B", "C")) { it })
+            .containsExactly("A", "C", "B").inOrder()
+    }
+
+    @Test
+    fun `unplaced neighbours keep their declared order`() {
+        assertThat(withUnplacedShelves(listOf("D", "A"), listOf("A", "B", "C", "D")))
+            .containsExactly("D", "A", "B", "C").inOrder()
+    }
+
+    @Test
+    fun `a new shelf keeps its place when its predecessor is hidden`() {
+        val settings = LibrarySettings(
+            shelfOrder = listOf("C", "A", "D"),
+            hiddenShelves = setOf("A"),
+        )
+
+        assertThat(settings.arrangeShelves(listOf("A", "B", "C", "D")) { it })
+            .containsExactly("C", "B", "D").inOrder()
+    }
+
+    /**
+     * Home arranges only the shelves with something on them, and Settings arranges all of
+     * them. The stored order is completed when it is read, so an empty predecessor on Home
+     * does not send the new shelf to another place than the one Settings shows.
+     */
+    @Test
+    fun `a completed order gives the same place with a shelf missing`() {
+        val completed = withUnplacedShelves(listOf("C", "A", "D"), listOf("A", "B", "C", "D"))
+        val settings = LibrarySettings(shelfOrder = completed)
+
+        assertThat(settings.arrangeShelves(listOf("B", "C", "D")) { it })
+            .containsExactly("C", "B", "D").inOrder()
+    }
+
+    @Test
     fun `a hidden shelf is not shown, whatever the order says`() {
         val settings = LibrarySettings(
             shelfOrder = declared.map { it.name },

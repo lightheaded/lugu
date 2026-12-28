@@ -48,6 +48,7 @@ import kotlinx.coroutines.sync.withLock
 /** A computed row on the library screen. */
 enum class ShelfKind(val label: String) {
     CONTINUE("Continue listening"),
+    RECENTLY_ADDED("Recently added"),
     NEXT_IN_SERIES("Next in series"),
     ALMOST_FINISHED("Almost finished"),
     DOWNLOADED("Downloaded"),
@@ -416,6 +417,8 @@ class LibraryRepository @Inject constructor(
             // the show and finding them.
             ShelfKind.CONTINUE to itemDao.observeInProgress(account.serverId, account.userId, libraryId)
                 .map { rows -> rows.map { it.toEntry() } },
+            ShelfKind.RECENTLY_ADDED to
+                itemDao.observeRecentlyAdded(account.serverId, account.userId, libraryId).map { it.toEntries() },
             ShelfKind.NEXT_IN_SERIES to
                 itemDao.observeNextInSeries(account.serverId, account.userId, libraryId).map { it.toEntries() },
             ShelfKind.ALMOST_FINISHED to
