@@ -433,6 +433,14 @@ Each row is a consequence of the work on 22 October, or a part of that work that
 | **Removing from a collection is only on the item page** | The grid's selection bar can add to a collection, but it cannot remove from one. The server has `POST /api/collections/:id/batch/remove`, and lugu does not call it. Not done, because the October work built the add half only |
 | ~~**The crash prompt is not anchored above the bottom content**~~ | **Done 19 November 2026.** The prompt is a snackbar in the shell's host: "lugu crashed last time.", with "Describe what happened" and a dismiss button. Material places a snackbar above the bottom content, so it no longer covers the tab bar or the transport. It gives way to a jump notice and comes back at the next launch. The earlier form was a `Popup` that floated over the tab bar until the listener answered it. |
 
+## Left behind by the 28 December work
+
+| Item | Detail |
+| --- | --- |
+| **An automatic queue download can continue on mobile data** | Only with "Wi-Fi only" off. The job that asks for the download waits for unmetered Wi-Fi, but `DownloadEngine.applyRequirements` sets one network rule for all downloads, so the files continue when the phone leaves Wi-Fi. The switch says so. A fix needs a mark on the download row for an automatic download, which is a schema change |
+| **A feed that drops an episode as it adds one hides the new one** | `fillEpisodeDates` compares the episode count of a podcast with the server's. If the count stays the same, the pass skips the podcast, and the new episode arrives when somebody opens the podcast |
+| **The queue watcher, the queue worker and the Undo timers have no test** | The rules under them have unit tests. WorkManager, the lock and the view-model wiring were only read |
+
 ## M4, built 2-3 September 2026
 
 `EXECUTION-PLAN.md` summarised M4 and said "re-plan on arrival". That plan is

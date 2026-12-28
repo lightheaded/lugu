@@ -963,6 +963,29 @@ superset — more of the same kind of thing, never a different answer. The jump 
 same stored filter the chips write, so the landing reads exactly as if the chip had been
 pressed, and the chip is right there to change it.
 
+### The tap rule changed on 28 December: a tap opens, and only Play plays
+
+> *I never know when tapping an item will open it or play it. I struggled to pre-download
+> queued items, because tapping on the queued item started playing it, unqueued it and
+> created a mess. I want to explicitly press "play" if I want to play something.*
+
+| Item | Status |
+|---|---|
+| A tap on a shelf card, the Continue card or a queue row opens its page | done 28 Dec |
+| The play badge on a cover is a button | done 28 Dec |
+| A queue row can download, and Up next has the switch for automatic downloads | done 28 Dec |
+| A "Recently added" shelf on Home | done 28 Dec |
+| A podcast library opens on its newest episodes | done 28 Dec |
+
+**This replaces the rule of 20 August above.** That rule was "a tap on a started thing
+resumes it". The badge said so, and it still failed, because nobody reads a badge before a
+tap. One gesture with two meanings needs a check before each use. The rule is now the same on
+every screen, and it stands in `CLAUDE.md`.
+
+**The option to download the queue existed, and nobody could tell.** It was a switch deep in
+Settings, and it acted only in a pass every six hours. It now acts when an entry joins the
+queue, and the switch is also on the queue screen.
+
 ## Finding the place after falling asleep
 
 > *Sometimes I fall asleep while listening, and in the morning I need to find where I left

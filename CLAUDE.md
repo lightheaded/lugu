@@ -138,11 +138,11 @@ Before you call the change done, search for `ListControlsBar(`, `SortOption(` an
 
 | List | Sorts (default first) | Filters |
 |---|---|---|
-| Library grid (`LibraryScreen.kt`) | `ItemSort` without `SIZE` and `ARRANGED`; `LATEST_EPISODE` in a podcast library only, `SERIES` in a book library only | `ListFilter.entries` |
+| Library grid (`LibraryScreen.kt`), in a podcast library behind the "All podcasts" link | `ItemSort` without `SIZE` and `ARRANGED`; `LATEST_EPISODE` in a podcast library only, `SERIES` in a book library only | `ListFilter.entries` |
 | Author, series and narrator pages (`BrowseGroupScreen` in `BrowseScreen.kt`) | `groupSortOptions`: `SERIES` first, no `AUTHOR` on an author page, no `SERIES` on a page of podcasts only | `ListFilter.entries` |
 | One collection (`CollectionScreen` in `CollectionsScreen.kt`) | `COLLECTION_SORT_OPTIONS`: `ARRANGED` ("Collection order") first | `ListFilter.entries` |
 | One podcast's episodes (`ItemDetailScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
-| Episodes view (`AllEpisodesScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
+| Episodes in the Library tab, which is what a podcast library opens on (`AllEpisodesScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
 | Downloads (`DownloadsScreen.kt`) | `DOWNLOAD_SORTS`, its own pick of `ItemSort`, with `SERIES` (each book's first series, from the mirror; episodes go last) | `DOWNLOAD_FILTERS` |
 | Authors, series and narrators lists (`BrowseScreen`) | `GroupSort`: name, most books | None: a filter asks about one item's listening state, and a name holds many. The page it opens has the filters |
 | Collections list (`CollectionsList` in `CollectionsScreen.kt`) | `GroupSort`: name, most books | None, for the same reason |
@@ -247,6 +247,24 @@ On 15 December 2026 the credit of an episode on the player was plain text, becau
 podcast line under it opened the podcast page. The maintainer asked why the credit was not
 a link: "If we can link it, why wouldn't we?" Now the credit opens the author's page, and
 the podcast line opens the podcast page.
+
+## A tap opens, and only a play button plays
+
+**A tap on an item never starts audio** (maintainer, 28 December 2026: "I want to explicitly
+press 'play' if I want to play something"). An item is a book, a podcast or an episode, in
+any list, shelf, card or queue row. The tap opens its page: the episode page if there is an
+episode, else the item page. Audio starts only from a control that shows a play icon or says
+"Play" or "Resume".
+
+- One tap has one meaning, on every screen. Do not make the meaning depend on progress, on
+  the screen, or on what the player holds.
+- A play icon on a cover is a button with its own click and its own label, never a mark that
+  explains what the card does.
+- Before 28 December 2026 a tap on a queue row, on the Continue card and on a part-heard
+  shelf card started playback. The maintainer wanted to download a queued book, and the tap
+  played it, took it off the queue and replaced the book in the player.
+- The controls of the player are not items. A tap on a chapter, a bookmark or an earlier
+  position moves inside what is loaded.
 
 ## Commit messages
 

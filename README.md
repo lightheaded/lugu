@@ -31,8 +31,8 @@ The evidence behind that claim is in [docs/research/](docs/research/); the plan 
   so a cold start shows your library with no network
 - **Full-text search** across titles, authors, narrators, series and descriptions,
   matching as you type
-- **Computed shelves**, all local: Continue listening, Next in series, Almost finished,
-  Downloaded, Pick it back up, Short listens
+- **Computed shelves**, all local: Continue listening, Recently added, Next in series,
+  Almost finished, Downloaded, Pick it back up, Short listens
 - Playback via Media3/ExoPlayer with a `MediaLibraryService`: notification controls,
   exact seeking, chapter navigation, multi-file books handled as one timeline
 - **Downloads and offline playback.** A downloaded book opens no server session at all —
