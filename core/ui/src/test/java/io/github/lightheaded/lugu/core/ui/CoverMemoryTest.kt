@@ -1,5 +1,6 @@
 package io.github.lightheaded.lugu.core.ui
 
+import coil3.memory.MemoryCache
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -40,7 +41,39 @@ class CoverMemoryTest {
         assertThat(memory.ratioOf(RAIN)).isNull()
     }
 
+    @Test
+    fun `one key names the cover at every size and version`() {
+        assertThat(coverKey("$SALT?width=600&ts=17")).isEqualTo(coverKey("$SALT?width=400"))
+        assertThat(coverKey(SALT)).isNotEqualTo(coverKey(RAIN))
+    }
+
+    @Test
+    fun `the page starts with the picture that the grid has`() {
+        memory.rememberPicture("$SALT?width=400", GRID, 400)
+
+        assertThat(memory.placeholderFor("$SALT?width=600") { true }).isEqualTo(GRID)
+        assertThat(memory.placeholderFor("$RAIN?width=600") { true }).isNull()
+    }
+
+    @Test
+    fun `the small picture of the mini player does not win over the one of the grid`() {
+        memory.rememberPicture("$SALT?width=400", GRID, 400)
+        memory.rememberPicture("$SALT?width=600", MINI, 120)
+
+        assertThat(memory.placeholderFor(SALT) { true }).isEqualTo(GRID)
+        assertThat(memory.placeholderFor(SALT) { it != GRID }).isEqualTo(MINI)
+    }
+
+    @Test
+    fun `a picture that Coil dropped is no placeholder`() {
+        memory.rememberPicture(SALT, GRID, 400)
+
+        assertThat(memory.placeholderFor(SALT) { false }).isNull()
+    }
+
     private companion object {
+        val GRID = MemoryCache.Key("grid")
+        val MINI = MemoryCache.Key("mini")
         const val SALT = "https://abs.example/api/items/li_salt/cover"
         const val RAIN = "https://abs.example/api/items/li_rain/cover"
         const val TIDE = "https://abs.example/api/items/li_tide/cover"

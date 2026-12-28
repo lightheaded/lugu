@@ -26,8 +26,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 
 /** What the item is. It picks the glyph that stands in for a missing cover. */
 enum class CoverKind { BOOK, PODCAST }
@@ -112,6 +117,8 @@ private fun CoverPicture(
 ) {
     val tone = coverTone(seed, MaterialTheme.colorScheme)
     var failed by remember(url) { mutableStateOf(false) }
+    val context = LocalPlatformContext.current
+    val request = remember(url, context) { url?.let { coverRequest(context, it) } }
     Box(
         modifier = modifier
             .clip(shape)
@@ -139,16 +146,18 @@ private fun CoverPicture(
                 modifier = Modifier.fillMaxSize(GLYPH_SHARE),
             )
         }
-        if (url != null) {
+        if (url != null && request != null) {
             AsyncImage(
-                model = url,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onState = { state ->
-                    failed = state is AsyncImagePainter.State.Error
+                    // The error picture is the smaller one that was already on screen.
+                    failed = state is AsyncImagePainter.State.Error && state.painter == null
                     if (state is AsyncImagePainter.State.Success) {
                         val image = state.result.image
                         coverMemory.rememberShape(url, image.width, image.height)
+                        state.result.memoryCacheKey?.let { coverMemory.rememberPicture(url, it, image.width) }
                         onLoaded()
                     }
                 },
@@ -156,6 +165,29 @@ private fun CoverPicture(
             )
         }
     }
+}
+
+/**
+ * The request for the cover at [url].
+ *
+ * If any screen has the cover in memory, that picture is drawn at once and stays until the
+ * right size is there. It also stays when the right size cannot load, which is what happens
+ * with no signal. The new picture then takes its place with no fade, because the two are the
+ * same picture. A cover that comes in from nothing keeps the fade of the app's loader.
+ */
+private fun coverRequest(context: PlatformContext, url: String): ImageRequest {
+    val cache = SingletonImageLoader.get(context).memoryCache
+    val key = coverMemory.placeholderFor(url) { cache?.get(it) != null }
+    return ImageRequest.Builder(context)
+        .data(url)
+        .apply {
+            if (key != null) {
+                placeholderMemoryCacheKey(key)
+                error(cache?.get(key)?.image)
+                crossfade(false)
+            }
+        }
+        .build()
 }
 
 /** The colour behind a cover, and the colour of a glyph that is readable on it. */
