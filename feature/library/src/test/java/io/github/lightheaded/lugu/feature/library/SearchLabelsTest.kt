@@ -60,9 +60,13 @@ class SearchLabelsTest {
     }
 
     @Test
-    fun `the narrator is named only when the narrator is what matched`() {
+    fun `a book always names its narrator, first when the narrator is what matched`() {
         assertThat(itemSubline(book, "vale")).isEqualTo("Read by Jefferson Vale · James T. R. Corven · The Breakwater #1")
-        assertThat(itemSubline(book, "lighthouse")).isEqualTo("James T. R. Corven · The Breakwater #1")
+        assertThat(itemSubline(book, "lighthouse")).isEqualTo("James T. R. Corven · Read by Jefferson Vale · The Breakwater #1")
+        assertThat(itemSubline(book.copy(narratorName = " "), "lighthouse"))
+            .isEqualTo("James T. R. Corven · The Breakwater #1")
+        assertThat(itemSubline(podcast.copy(narratorName = "Jefferson Vale"), "night"))
+            .isEqualTo("Podcast · Ada Merriweather")
         assertThat(itemSubline(podcast, "night")).isEqualTo("Podcast · Ada Merriweather")
     }
 

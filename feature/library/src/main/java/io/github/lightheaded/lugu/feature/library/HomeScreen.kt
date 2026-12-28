@@ -410,6 +410,7 @@ private fun HomeTabContent(
                 onMore = { onOpenShelf(shelf.kind) },
                 hasMore = shelf.hasMore,
                 playingNow = playingNow,
+                showNarrator = shelf.kind == ShelfKind.CONTINUE,
             )
         }
 
@@ -487,6 +488,15 @@ internal fun ContinueCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 card.secondary?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                card.narrator?.let {
                     Text(
                         it,
                         style = MaterialTheme.typography.bodySmall,

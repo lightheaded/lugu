@@ -62,6 +62,48 @@ class DownloadDaoTest {
             .containsExactly("ep1")
     }
 
+    @Test
+    fun `the narrators cover the downloaded books that have one, and no podcast`() = runTest {
+        db.libraryItemDao().upsertAll(
+            listOf(
+                mirrored("read", narrator = "Jefferson Vale"),
+                mirrored("blank", narrator = " "),
+                mirrored("elsewhere", narrator = "Wren Harbourne"),
+                mirrored("pod", narrator = "Ada Merriweather", mediaType = "PODCAST"),
+            ),
+        )
+        dao.upsert(download("read", DownloadState.WAITING))
+        dao.upsert(download("blank", DownloadState.COMPLETED))
+        dao.upsert(download("pod", DownloadState.COMPLETED, episodeKey = "ep1"))
+
+        assertThat(dao.observeNarrators(serverId, userId).first())
+            .containsExactly(DownloadNarrator("read", "Jefferson Vale"))
+    }
+
+    private fun mirrored(id: String, narrator: String?, mediaType: String = "BOOK") = LibraryItemEntity(
+        serverId = serverId,
+        userId = userId,
+        id = id,
+        libraryId = "lib",
+        mediaType = mediaType,
+        title = "Title $id",
+        subtitle = null,
+        authorName = null,
+        narratorName = narrator,
+        seriesName = null,
+        seriesTitle = null,
+        seriesSequence = null,
+        description = null,
+        durationSec = 0.0,
+        sizeBytes = 0,
+        numEpisodes = 0,
+        addedAtMs = 0,
+        updatedAtMs = 0,
+        coverPath = null,
+        rawJson = null,
+        syncedAtMs = 0,
+    )
+
     /**
      * The one query that must not see a pending-delete row at all: the engine reconciles
      * every row this returns against Media3's index, and every file behind a

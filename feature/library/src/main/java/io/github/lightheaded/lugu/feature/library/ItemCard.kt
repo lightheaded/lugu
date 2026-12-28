@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import io.github.lightheaded.lugu.core.ui.reservedSpace
 
 /**
  * One cover, with what it is under it.
@@ -54,6 +55,12 @@ import coil3.compose.AsyncImage
  * that says so. [onPlayPause] puts that button on the cover, and null leaves it out.
  * [isPlaying] means that this card is what the player has loaded and that it runs, so the
  * button shows Pause. The caller decides that, because it needs the episode id too.
+ *
+ * [narrator] is the last line, below the author and not beside it: two names on one line of a
+ * 140 dp card always cut the second, and the second is what tells two recordings apart.
+ * [reserveNarratorLine] keeps the space of that line on a card with no narrator. A grid or a
+ * shelf sets it when any of its cards has one, so that the cards of one row stay equally tall
+ * and what is under them stays in line. A screen with no narrators at all keeps no space.
  *
  * [isDownloaded] puts a small badge in the top corner: the item plays without a network.
  * It defaults to the row's own flag, which only the Library grid fills in today.
@@ -72,6 +79,8 @@ internal fun ItemCard(
     onPlayPause: (() -> Unit)? = null,
     isPlaying: Boolean = false,
     isDownloaded: Boolean = row.isDownloaded,
+    narrator: String? = null,
+    reserveNarratorLine: Boolean = false,
 ) {
     Column(
         modifier = modifier.combinedClickable(
@@ -176,6 +185,16 @@ internal fun ItemCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (narrator != null || reserveNarratorLine) {
+            Text(
+                narrator ?: " ",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (narrator == null) Modifier.reservedSpace(visible = false) else Modifier,
             )
         }
     }

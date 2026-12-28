@@ -411,6 +411,7 @@ internal fun LibraryContent(
                         )
                     }
                 } else {
+                    val anyNarrator = remember(state.items) { state.items.any { narratorLine(it.item) != null } }
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Adaptive(minSize = 140.dp),
@@ -440,6 +441,8 @@ internal fun LibraryContent(
                                 },
                                 isSelected = row.item.id in state.selectedIds,
                                 onLongClick = { selection.onToggle(row.item.id) },
+                                narrator = narratorLine(row.item),
+                                reserveNarratorLine = anyNarrator,
                                 modifier = Modifier.animateItem(),
                             )
                         }

@@ -340,6 +340,7 @@ fun DownloadsScreen(
                     onRemove = { viewModel.remove(download) },
                     onRetry = { viewModel.retry(download) },
                     onExplain = { viewModel.explain(download) },
+                    credit = downloadCredit(download, state.narrators),
                     // A deleted row slides out, and an undone one slides back, so the eye
                     // sees which row it was.
                     modifier = Modifier.animateItem(),
@@ -397,6 +398,8 @@ internal fun DownloadRowView(
     onRetry: () -> Unit,
     onExplain: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The author and the narrator, on one line where they fit and on two where they do not. */
+    credit: String? = downloadCredit(download, emptyMap()),
 ) {
     val status = rowStatusOf(download)
     val failure = status as? RowStatus.Failure
@@ -449,12 +452,12 @@ internal fun DownloadRowView(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            download.author?.takeIf { it.isNotBlank() }?.let {
+            credit?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -626,6 +629,7 @@ private fun LazyListScope.queueSection(
             onRetry = { onRetry(download) },
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
+            credit = downloadCredit(download, state.narrators),
             modifier = Modifier.animateItem(),
         )
     }
@@ -658,6 +662,7 @@ private fun LazyListScope.queueSection(
             onRetry = { onRetry(download) },
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
+            credit = downloadCredit(download, state.narrators),
             handle = { QueueDragHandle(download, live, drag, onMove) },
             moves = moves,
             isDragging = isDragging,
@@ -756,6 +761,8 @@ internal fun DownloadQueueRowView(
     handle: (@Composable () -> Unit)? = null,
     moves: List<CustomAccessibilityAction> = emptyList(),
     isDragging: Boolean = false,
+    /** The author and the narrator, as on a downloaded row. */
+    credit: String? = downloadCredit(download, emptyMap()),
 ) {
     val failure = if (download.isFailed) failureOf(download.error) else null
     val explains = failure?.hasMore == true
@@ -784,12 +791,12 @@ internal fun DownloadQueueRowView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                download.author?.takeIf { it.isNotBlank() }?.let {
+                credit?.let {
                     Text(
                         it,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

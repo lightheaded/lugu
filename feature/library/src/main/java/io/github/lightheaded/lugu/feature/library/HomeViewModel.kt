@@ -60,6 +60,9 @@ data class ShelfCard(
     val secondary: String? get() =
         ContinueLabel.subtitle(entry.item.title, entry.item.authorName, entry.episodeTitle)
 
+    /** Who reads the book. Null for an episode, whatever its podcast says. */
+    val narrator: String? get() = if (episodeId == null) narratorLine(entry.item) else null
+
     val progressFraction: Float get() = progress?.progress?.toFloat()?.coerceIn(0f, 1f) ?: 0f
 
     /**

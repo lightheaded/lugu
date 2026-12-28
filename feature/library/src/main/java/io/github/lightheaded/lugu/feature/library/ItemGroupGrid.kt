@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -170,6 +171,8 @@ internal fun ItemGroupContent(
     coverUrlFor: (String) -> String?,
     onOpenItem: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Off on a narrator's own page, where the line would repeat the page's title. */
+    showNarrator: Boolean = true,
     /** A line under one card, such as "Book 2" on a series page. */
     caption: (LibraryRow) -> String? = { null },
 ) {
@@ -204,6 +207,7 @@ internal fun ItemGroupContent(
             return@Column
         }
 
+        val anyNarrator = showNarrator && remember(rows) { rows.any { narratorLine(it.item) != null } }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 140.dp),
             contentPadding = PaddingValues(16.dp),
@@ -217,6 +221,8 @@ internal fun ItemGroupContent(
                         row = row,
                         coverUrl = coverUrlFor(row.item.id),
                         onClick = { onOpenItem(row.item.id) },
+                        narrator = if (showNarrator) narratorLine(row.item) else null,
+                        reserveNarratorLine = anyNarrator,
                     )
                     // Under the card rather than over it, so that a volume with no number
                     // does not push its cover out of line with the rest of the row.

@@ -278,7 +278,8 @@ private fun ItemResultRow(item: LibraryItem, subline: String?, coverUrl: String?
             }
         },
         headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = subline?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        // Two lines, so that a long author does not cut the narrator off.
+        supportingContent = subline?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
         modifier = Modifier.clickable(onClick = onClick),
     )
 }
@@ -332,10 +333,10 @@ internal fun itemSectionLabel(items: List<LibraryItem>): String {
 }
 
 /**
- * The author and the series, and the narrator when the narrator is what matched.
+ * The author, the narrator of a book, and the series.
  *
- * Without the narrator, a search for a narrator's name lists books that seem to have
- * nothing to do with the words.
+ * The narrator tells two recordings of one book apart. It comes first when it is what
+ * matched, because the row is then on the list for that reason.
  */
 internal fun itemSubline(item: LibraryItem, needle: String): String? {
     val narratorMatched = needle.isNotEmpty() &&
@@ -344,10 +345,12 @@ internal fun itemSubline(item: LibraryItem, needle: String): String? {
         !SearchEverything.contains(item.authorName, needle)
     // First when it is the match, because a long line is cut at its end, and the reason
     // the book is on the list must not be the part that is cut.
+    val narrator = narratorLine(item)
     return listOfNotNull(
-        item.narratorName?.takeIf { narratorMatched }?.let { "Read by $it" },
+        narrator?.takeIf { narratorMatched },
         "Podcast".takeIf { item.mediaType == MediaType.PODCAST },
         item.authorName?.takeIf { it.isNotBlank() },
+        narrator?.takeIf { !narratorMatched },
         item.seriesName?.takeIf { it.isNotBlank() },
     ).joinToString(" · ").ifEmpty { null }
 }

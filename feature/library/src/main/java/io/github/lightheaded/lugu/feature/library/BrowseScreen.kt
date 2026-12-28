@@ -247,6 +247,7 @@ internal fun BrowseGroupContent(
         coverUrlFor = coverUrlFor,
         onOpenItem = onOpenItem,
         modifier = modifier,
+        showNarrator = state.kind != BrowseKind.NARRATORS,
         // Only a series page numbers its entries, and it is the whole reason that page
         // exists.
         caption = { row ->

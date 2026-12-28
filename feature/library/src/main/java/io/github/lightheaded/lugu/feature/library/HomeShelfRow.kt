@@ -43,6 +43,11 @@ import androidx.compose.ui.unit.dp
  * row was cut short, from a "See all" tile at the other: the header is where somebody
  * decides to see more before scrolling, and the end of the row is where they find out
  * they want to.
+ *
+ * [showNarrator] adds who reads each book. Only "Continue listening" has it. There, two
+ * recordings of one book are two places to go on from, and the listener picks one from the
+ * card. The other shelves suggest a book, and a tap opens the page that names the narrator,
+ * so a third line on six shelves would only push the last ones off the screen.
  */
 @Composable
 internal fun ShelfRowView(
@@ -55,6 +60,7 @@ internal fun ShelfRowView(
     onMore: (() -> Unit)? = null,
     hasMore: Boolean = false,
     playingNow: PlayingNow? = null,
+    showNarrator: Boolean = false,
 ) {
     if (cards.isEmpty()) return
     Column(modifier = modifier) {
@@ -80,6 +86,7 @@ internal fun ShelfRowView(
                 )
             }
         }
+        val anyNarrator = showNarrator && cards.any { it.narrator != null }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -93,6 +100,8 @@ internal fun ShelfRowView(
                     subtitle = card.secondary,
                     onPlayPause = if (card.hasPlayButton) ({ onPlayPauseCard(card) }) else null,
                     isPlaying = playingNow?.isLoaded(card) == true && playingNow.isPlaying,
+                    narrator = if (showNarrator) card.narrator else null,
+                    reserveNarratorLine = anyNarrator,
                     modifier = Modifier.width(140.dp),
                 )
             }

@@ -242,6 +242,11 @@ class DownloadRepository @Inject constructor(
     fun observeSeriesPlaces(account: ActiveAccount): Flow<Map<String, DownloadSeriesPlace>> =
         downloadDao.observeSeriesPlaces(account.serverId, account.userId).map { rows -> rows.associateBy { it.libraryItemId } }
 
+    /** The narrator of each downloaded or queued book, by item id. */
+    fun observeNarrators(account: ActiveAccount): Flow<Map<String, String>> =
+        downloadDao.observeNarrators(account.serverId, account.userId)
+            .map { rows -> rows.associate { it.libraryItemId to it.narratorName } }
+
     /** The download queue of [account]: what Media3 holds first, then what waits, in order. */
     fun observeQueue(account: ActiveAccount): Flow<List<DownloadStatus>> =
         downloadDao.observeQueue(account.serverId, account.userId).map { rows -> rows.map { it.toStatus() } }

@@ -1199,6 +1199,23 @@ interface DownloadDao {
     )
     fun observeSeriesPlaces(serverId: String, userId: String): Flow<List<DownloadSeriesPlace>>
 
+    /**
+     * Who reads each downloaded or queued book of one account, from the library mirror.
+     *
+     * The download row keeps the title and the author only. A podcast episode has no row
+     * here, and neither has a book with no narrator.
+     */
+    @Query(
+        """
+        SELECT DISTINCT i.id AS libraryItemId, i.narratorName AS narratorName
+        FROM download d
+        JOIN library_item i ON i.serverId = d.serverId AND i.userId = d.userId AND i.id = d.libraryItemId
+        WHERE d.serverId = :serverId AND d.userId = :userId AND d.episodeKey = ''
+          AND i.mediaType = 'BOOK' AND i.narratorName IS NOT NULL AND TRIM(i.narratorName) != ''
+        """,
+    )
+    fun observeNarrators(serverId: String, userId: String): Flow<List<DownloadNarrator>>
+
     /** The queue of the whole device, in the order it starts. What the queue pump reads. */
     @Query(
         """
@@ -2215,6 +2232,12 @@ data class DownloadSeriesPlace(
     val libraryItemId: String,
     val seriesTitle: String,
     val seriesSequence: Double?,
+)
+
+/** Who reads one downloaded book. See [DownloadDao.observeNarrators]. */
+data class DownloadNarrator(
+    val libraryItemId: String,
+    val narratorName: String,
 )
 
 /** One item's cover facts: see [LibraryItemDao.observeCoverStamps]. */

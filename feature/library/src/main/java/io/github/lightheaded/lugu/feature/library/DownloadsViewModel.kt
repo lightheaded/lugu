@@ -133,6 +133,16 @@ internal fun seriesPlaceOf(
     places: Map<String, DownloadSeriesPlace>,
 ): DownloadSeriesPlace? = if (download.episodeId == null) places[download.libraryItemId] else null
 
+/**
+ * The author and the narrator of one download, or null when neither is known. An episode has
+ * the author only: a podcast's feed names no narrator.
+ */
+internal fun downloadCredit(download: DownloadStatus, narrators: Map<String, String>): String? =
+    listOfNotNull(
+        download.author?.takeIf { it.isNotBlank() },
+        narrators[download.libraryItemId]?.takeIf { download.episodeId == null }?.let(::readBy),
+    ).joinToString(" · ").ifEmpty { null }
+
 /** Which of the three things a row draws, and with which words. */
 internal fun rowStatusOf(download: DownloadStatus): RowStatus = when {
     // A complete download is complete even if the server reported an error on the way.
@@ -219,6 +229,8 @@ data class DownloadsUiState(
     val sort: ItemSort = ItemSort.ADDED,
     /** Each downloaded book's place in its series, by item id, for [ItemSort.SERIES]. */
     val seriesPlaces: Map<String, DownloadSeriesPlace> = emptyMap(),
+    /** Who reads each downloaded or queued book, by item id. */
+    val narrators: Map<String, String> = emptyMap(),
     val filter: ListFilter = ListFilter.ALL,
     val selectionActive: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
@@ -307,17 +319,23 @@ class DownloadsViewModel @Inject constructor(
                     combine(
                         downloadRepository.observeAll(current),
                         downloadRepository.observeQueue(current),
-                        downloadRepository.observeSeriesPlaces(current),
+                        combine(
+                            downloadRepository.observeSeriesPlaces(current),
+                            downloadRepository.observeNarrators(current),
+                            ::Pair,
+                        ),
                         ::Triple,
                     ),
                     downloadRepository.observeBytesUsed(current),
                     downloadPrefs.settings,
                     progressRepository.observeAll(current),
-                ) { (downloads, queue, series), bytes, settings, progress ->
+                ) { (downloads, queue, fromMirror), bytes, settings, progress ->
+                    val (series, narrators) = fromMirror
                     DownloadsUiState(
                         downloads = downloads,
                         queue = queue,
                         seriesPlaces = series,
+                        narrators = narrators,
                         bytesUsed = bytes,
                         settings = settings,
                         // Keyed like a row: a book's own progress, or one episode's.
