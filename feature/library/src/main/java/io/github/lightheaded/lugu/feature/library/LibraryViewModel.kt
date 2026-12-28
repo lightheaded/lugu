@@ -463,6 +463,19 @@ class LibraryViewModel @Inject constructor(
         refresh()
     }
 
+    private val podcastGrid = MutableStateFlow(false)
+
+    /**
+     * Whether a podcast library shows its podcasts as a grid, rather than its episodes.
+     *
+     * Not stored: a podcast library opens on its newest episodes each time.
+     */
+    internal val showsPodcastGrid: StateFlow<Boolean> = podcastGrid
+
+    internal fun setShowsPodcastGrid(shown: Boolean) {
+        podcastGrid.value = shown
+    }
+
     fun selectLibrary(libraryId: String) {
         viewModelScope.launch {
             libraryPrefs.setSelectedLibraryId(libraryId)

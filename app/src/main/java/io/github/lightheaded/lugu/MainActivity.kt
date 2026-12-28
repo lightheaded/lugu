@@ -676,6 +676,9 @@ private fun LuguApp(
                 val playerViewModel: PlayerViewModel = hiltViewModel()
                 HomeScreen(
                     onOpenItem = { navController.navigateFromResumed(Routes.item(it)) },
+                    onOpenEpisode = { itemId, episodeId ->
+                        navController.navigateFromResumed(Routes.episode(itemId, episodeId))
+                    },
                     onOpenSearch = { navController.navigateFromResumed(Routes.SEARCH) },
                     onOpenSettings = { navController.navigateFromResumed(Routes.SETTINGS) },
                     onOpenDownloads = { navController.navigateFromResumed(Routes.DOWNLOADS) },
@@ -683,8 +686,7 @@ private fun LuguApp(
                     onBrowse = { kind -> navController.navigateFromResumed(Routes.browse(kind)) },
                     onOpenCollections = { navController.navigateFromResumed(Routes.COLLECTIONS) },
                     onOpenEpisodes = { navController.navigateFromResumed(Routes.ALL_EPISODES) },
-                    // A shelf tap on something already in progress means "carry on", so it
-                    // plays rather than opening a page and asking again.
+                    // Only a play button comes here. A tap on a card opens its page.
                     onPlay = { itemId, episodeId ->
                         playerViewModel.play(itemId, episodeId)
                         navController.openPlayer()
@@ -718,8 +720,11 @@ private fun LuguApp(
                 val playerViewModel: PlayerViewModel = hiltViewModel()
                 QueueScreen(
                     onBack = { navController.popBackStack() },
-                    // Tapping a queued item plays it now rather than opening its page: the
-                    // queue is a list of things to play, so that is what a tap must mean.
+                    onOpenItem = { navController.navigateFromResumed(Routes.item(it)) },
+                    onOpenEpisode = { itemId, episodeId ->
+                        navController.navigateFromResumed(Routes.episode(itemId, episodeId))
+                    },
+                    // Only the row's play button comes here. A tap on the row opens the page.
                     onPlay = { itemId, episodeId ->
                         playerViewModel.play(itemId, episodeId)
                         navController.openPlayer()

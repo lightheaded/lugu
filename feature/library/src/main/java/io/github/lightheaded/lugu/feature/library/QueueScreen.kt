@@ -75,6 +75,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 fun QueueScreen(
     onBack: () -> Unit,
+    onOpenItem: (String) -> Unit,
+    onOpenEpisode: (itemId: String, episodeId: String) -> Unit,
     onPlay: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: QueueViewModel = hiltViewModel(),

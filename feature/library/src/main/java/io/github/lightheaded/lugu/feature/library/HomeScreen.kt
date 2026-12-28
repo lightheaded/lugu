@@ -120,6 +120,7 @@ private enum class HomeTab(val label: String, val icon: ImageVector) {
 @Composable
 fun HomeScreen(
     onOpenItem: (String) -> Unit,
+    onOpenEpisode: (itemId: String, episodeId: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -262,6 +263,8 @@ fun HomeScreen(
                 onBrowse = onBrowse,
                 onOpenCollections = onOpenCollections,
                 onOpenEpisodes = onOpenEpisodes,
+                onOpenEpisode = onOpenEpisode,
+                onPlay = { itemId, episodeId -> onPlay(itemId, episodeId) },
                 modifier = Modifier.fillMaxSize().padding(padding),
                 viewModel = libraryViewModel,
                 gridState = libraryGridState,
