@@ -209,14 +209,16 @@ internal class ItemBatch(
 
     fun settleOnClose() = undos.settleOnClose()
 
-    /** Runs [act] on the picked books that are on screen, then leaves the selection. */
+    /** Leaves the selection, and runs [act] on the picked books that are on screen. */
     private fun onChosen(act: suspend (ActiveAccount, List<LibraryRow>) -> Unit) {
         val books = booksOf(chosenRows())
         if (books.isEmpty()) return
+        // First, so that a second tap finds nothing picked: a batch that ran twice would
+        // lose the Undo of the first run.
+        clear()
         scope.launch {
             val current = authRepository.account() ?: return@launch
             act(current, books)
-            clear()
         }
     }
 

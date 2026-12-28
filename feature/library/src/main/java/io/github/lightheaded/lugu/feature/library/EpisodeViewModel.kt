@@ -30,7 +30,10 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class EpisodeUiState(
     val showTitle: String = "",
@@ -204,7 +207,7 @@ internal class RowUndos(
     }
 
     /** The batch form: all of [downloads], behind one Undo. */
-    suspend fun removeDownloads(account: ActiveAccount, downloads: List<DownloadToRemove>) {
+    suspend fun removeDownloads(account: ActiveAccount, downloads: List<DownloadToRemove>) = withContext(NonCancellable) {
         val removed = downloads.mapNotNull {
             if (it.isComplete) {
                 // Null when the row went away since it was drawn: nothing is left to remove.
@@ -214,7 +217,7 @@ internal class RowUndos(
                 cancel(account, it.itemId, it.episodeId)
             }
         }
-        if (removed.isEmpty()) return
+        if (removed.isEmpty()) return@withContext
         val text = if (downloads.none { it.isComplete }) {
             cancelledDownloadsLine(removed.size)
         } else {
@@ -274,6 +277,11 @@ internal class RowUndos(
 
     /** Swaps the offer first, so an Undo tap on the old notice cannot win while it settles. */
     private fun offer(next: RowUndo) {
+        if (!scope.isActive) {
+            // The screen closed while the batch ran. Nobody can undo it, so it stands.
+            settle(next, next = null)
+            return
+        }
         val older = pending.getAndUpdate { next }
         older?.let { settle(it, next) }
     }
@@ -285,34 +293,40 @@ internal class RowUndos(
     fun undo(shown: RowUndo) {
         if (!pending.compareAndSet(shown, null)) return
         scope.launch {
-            val account = authRepository.account() ?: return@launch
-            when (shown) {
-                is RowUndo.Download -> {
-                    // Only the first refusal is said: the rest give the same answer.
-                    var refusal: String? = null
-                    shown.removed.forEach { removed ->
-                        if (removed.deferred != null) {
-                            downloadRepository.restoreDeferred(account, removed.deferred)
-                        } else {
-                            downloadRepository.download(account, removed.itemId, removed.episodeId)
-                                .onFailure {
-                                    refusal = refusal ?: actionFailureText(it, "Could not start the download")
-                                }
-                        }
-                    }
-                    refusal?.let(onMessage)
-                }
+            // To the end, also when the screen closes: a row that is not put back yet is still
+            // marked for deletion, and the next start of the app would delete its files.
+            withContext(NonCancellable) { putBack(shown) }
+        }
+    }
 
-                // False when something newer wrote the row; the newer state stands.
-                is RowUndo.Progress -> shown.changes.forEach {
-                    progressRepository.restore(
-                        account,
-                        it.itemId,
-                        it.episodeId,
-                        it.before,
-                        ifUnchangedSince = it.after,
-                    )
+    private suspend fun putBack(shown: RowUndo) {
+        val account = authRepository.account() ?: return
+        when (shown) {
+            is RowUndo.Download -> {
+                // Only the first refusal is said: the rest give the same answer.
+                var refusal: String? = null
+                shown.removed.forEach { removed ->
+                    if (removed.deferred != null) {
+                        downloadRepository.restoreDeferred(account, removed.deferred)
+                    } else {
+                        downloadRepository.download(account, removed.itemId, removed.episodeId)
+                            .onFailure {
+                                refusal = refusal ?: actionFailureText(it, "Could not start the download")
+                            }
+                    }
                 }
+                refusal?.let(onMessage)
+            }
+
+            // Newer listening keeps its position. See [ProgressRepository.restore].
+            is RowUndo.Progress -> shown.changes.forEach {
+                progressRepository.restore(
+                    account,
+                    it.itemId,
+                    it.episodeId,
+                    it.before,
+                    ifUnchangedSince = it.after,
+                )
             }
         }
     }
@@ -359,7 +373,8 @@ internal class RowUndos(
     private fun settle(last: RowUndo, next: RowUndo?) {
         val rows = rowsToSettle(last, next)
         if (last !is RowUndo.Download || rows.isEmpty()) return
-        scope.launch { rows.forEach { downloadRepository.finalizeDeferred(last.account, it) } }
+        // On a scope that outlives the screen, so that leaving it cannot stop this halfway.
+        downloadRepository.finalizeDeferredLater(last.account, rows)
     }
 }
 

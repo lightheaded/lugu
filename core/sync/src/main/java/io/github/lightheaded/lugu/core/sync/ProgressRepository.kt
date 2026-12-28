@@ -85,6 +85,9 @@ fun undoesJump(jump: ProgressJump, row: MediaProgress, nowMs: Long): Boolean =
 private const val UNDO_SLACK_SEC = 120.0
 private const val UNDO_FINISH_WINDOW_MS = 60_000L
 
+/** A position this near the end is the finished mark itself and not a place somebody listens at. */
+private const val AT_THE_END_SEC = 1.0
+
 /** A hold on one item's pushes, from [ProgressRepository.holdPushes]. */
 class PushHold internal constructor(internal val key: String) {
     internal val done = CompletableDeferred<Unit>()
@@ -559,6 +562,11 @@ class ProgressRepository @Inject constructor(
      * [ifUnchangedSince] is the row's `lastUpdateMs` right after the change being undone.
      * When the row has been written since (playback, a sync), the undo would put an old
      * position and flag over newer listening, so nothing is written and the result is false.
+     *
+     * One case is different. The item is playing, so each tick writes its row, and the finished
+     * mark is still there because it is sticky. The undo then takes the mark off and keeps the
+     * newer position. A row that still stands at the end holds no newer listening: that is the
+     * mark itself, written again by a sync, and the old position comes back.
      */
     suspend fun restore(
         account: ActiveAccount,
@@ -568,7 +576,11 @@ class ProgressRepository @Inject constructor(
         ifUnchangedSince: Long? = null,
     ): Boolean {
         val existing = progressDao.get(account.serverId, account.userId, itemId, episodeKeyOf(episodeId))
-        if (ifUnchangedSince != null && existing?.lastUpdateMs != ifUnchangedSince) return false
+        val movedOn = ifUnchangedSince != null && existing?.lastUpdateMs != ifUnchangedSince
+        val isStillMarked = existing?.isFinished == true && snapshot?.isFinished != true
+        if (movedOn && !isStillMarked) return false
+        val newerPositionSec = existing?.currentTimeSec
+            ?.takeIf { movedOn && it < existing.durationSec - AT_THE_END_SEC }
         val duration = snapshot?.durationSec?.takeIf { it > 0 }
             ?: existing?.durationSec
             ?: 0.0
@@ -576,7 +588,7 @@ class ProgressRepository @Inject constructor(
             account = account,
             itemId = itemId,
             episodeId = episodeId,
-            positionSec = snapshot?.currentTimeSec ?: 0.0,
+            positionSec = newerPositionSec ?: snapshot?.currentTimeSec ?: 0.0,
             durationSec = duration,
             isFinished = snapshot?.isFinished ?: false,
             force = true,

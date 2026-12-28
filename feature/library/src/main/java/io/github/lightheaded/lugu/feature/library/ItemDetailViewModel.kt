@@ -710,6 +710,8 @@ class ItemDetailViewModel @Inject constructor(
     fun setSelectedFinished(isFinished: Boolean) {
         val chosen = selectedRows()
         if (chosen.isEmpty()) return
+        // First: see ItemBatch.onChosen.
+        clearSelection()
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             val before = chosen.map {
@@ -737,7 +739,6 @@ class ItemDetailViewModel @Inject constructor(
                     },
                 ),
             )
-            clearSelection()
         }
     }
 
@@ -751,6 +752,8 @@ class ItemDetailViewModel @Inject constructor(
     fun downloadSelected() {
         val chosen = selectedRows()
         if (chosen.isEmpty()) return
+        // First: see ItemBatch.onChosen.
+        clearSelection()
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             var refusal: String? = null
@@ -761,7 +764,6 @@ class ItemDetailViewModel @Inject constructor(
                     .onFailure { failure -> refusal = refusal ?: actionFailureText(failure, "Could not start the download") }
             }
             message.value = refusal ?: waiting ?: "Downloading ${countOf(chosen.size)}"
-            clearSelection()
         }
     }
 
@@ -773,6 +775,8 @@ class ItemDetailViewModel @Inject constructor(
     fun removeSelectedDownloads() {
         val chosen = selectedRows().filter { it.download != null }
         if (chosen.isEmpty()) return
+        // First: see ItemBatch.onChosen.
+        clearSelection()
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             val deferred = mutableListOf<DownloadEntity>()
@@ -791,18 +795,18 @@ class ItemDetailViewModel @Inject constructor(
                 }
             }
             offerUndo(PageUndo.Downloads(current, deferred, cancelled, removedDownloadsLine(chosen.size)))
-            clearSelection()
         }
     }
 
     fun addSelectedToQueue() {
         val chosen = selectedRows()
         if (chosen.isEmpty()) return
+        // First: see ItemBatch.onChosen.
+        clearSelection()
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             chosen.forEach { queueRepository.addLast(current, itemId, it.episode.id) }
             message.value = "Added ${countOf(chosen.size)} to the queue"
-            clearSelection()
         }
     }
 
@@ -815,11 +819,12 @@ class ItemDetailViewModel @Inject constructor(
     fun playSelectedNext() {
         val chosen = selectedRows()
         if (chosen.isEmpty()) return
+        // First: see ItemBatch.onChosen.
+        clearSelection()
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             chosen.reversed().forEach { queueRepository.addNext(current, itemId, it.episode.id) }
             message.value = "Playing ${countOf(chosen.size)} next"
-            clearSelection()
         }
     }
 

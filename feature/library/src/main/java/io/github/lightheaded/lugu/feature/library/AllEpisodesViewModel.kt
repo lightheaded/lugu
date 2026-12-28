@@ -469,14 +469,16 @@ class AllEpisodesViewModel @Inject constructor(
         note.value = "Playing ${countOf(chosen.size)} next"
     }
 
-    /** Runs [act] on the picked rows that are on screen, then leaves the selection. */
+    /** Leaves the selection, and runs [act] on the picked rows that are on screen. */
     private fun onSelected(act: suspend (ActiveAccount, List<AllEpisodesRow>) -> Unit) {
         val chosen = state.value.selected
         if (chosen.isEmpty()) return
+        // First, so that a second tap finds nothing picked: a batch that ran twice would
+        // lose the Undo of the first run.
+        clearSelection()
         viewModelScope.launch {
             val current = authRepository.account() ?: return@launch
             act(current, chosen)
-            clearSelection()
         }
     }
 

@@ -1193,7 +1193,8 @@ internal fun SeekBar(
             speed = speed,
             chosen = timeLabel,
             onChoose = onTimeLabel,
-            enabled = enabled,
+            // An unknown length has no end, and "Ends" with the time now would be wrong.
+            enabled = enabled && durationSec > 0,
         )
     }
 }
