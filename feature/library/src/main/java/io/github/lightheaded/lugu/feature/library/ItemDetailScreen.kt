@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -79,8 +80,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -534,6 +535,8 @@ internal fun EpisodeRowView(
      * podcast's page, where every row has the same podcast and the bar already names it.
      */
     podcastTitle: String? = null,
+    /** The podcast's cover, for the same lists and null for the same reason. See [RowCover]. */
+    cover: (@Composable () -> Unit)? = null,
 ) {
     // "Finished" leads the line, in words: a full 2 dp bar alone is easy to miss and says
     // nothing to a screen reader. First, so a narrow row cuts the date before it.
@@ -557,6 +560,10 @@ internal fun EpisodeRowView(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (cover != null) {
+            cover()
+            Spacer(Modifier.width(12.dp))
+        }
         Column(
             modifier = Modifier
                 .weight(1f)

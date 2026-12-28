@@ -301,6 +301,10 @@ class DownloadsViewModel @Inject constructor(
     private val account: StateFlow<ActiveAccount?> =
         authRepository.observeAccount().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** The grid's width, so a cover the grid already loaded comes from the cache. */
+    fun coverUrl(itemId: String): String? =
+        account.value?.let { "${it.baseUrl}/api/items/$itemId/cover?width=400" }
+
     private val content: Flow<DownloadsUiState> = account
         .flatMapLatest { current ->
             if (current == null) {

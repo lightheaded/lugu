@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.lightheaded.lugu.core.model.EpisodeSort
 import io.github.lightheaded.lugu.core.model.ListFilter
+import io.github.lightheaded.lugu.core.ui.CoverKind
 import io.github.lightheaded.lugu.core.ui.Status
 import io.github.lightheaded.lugu.core.ui.StatusStrip
 
@@ -283,6 +284,7 @@ internal fun EpisodesPane(
                             EpisodeRowView(
                                 row = entry.row,
                                 podcastTitle = entry.podcastTitle,
+                                cover = { RowCover(entry.coverUrl, entry.itemId, CoverKind.PODCAST) },
                                 selectionActive = state.selectionActive,
                                 isSelected = entry.key in state.selectedKeys,
                                 onOpen = { rowActions.onOpen(entry) },

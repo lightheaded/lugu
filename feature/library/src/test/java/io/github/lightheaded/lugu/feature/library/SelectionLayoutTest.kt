@@ -1,8 +1,8 @@
 package io.github.lightheaded.lugu.feature.library
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,9 +22,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.google.common.truth.Truth.assertThat
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.download.DownloadStatus
@@ -31,11 +32,11 @@ import io.github.lightheaded.lugu.core.model.Library
 import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
+import io.github.lightheaded.lugu.core.ui.CoverKind
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 
 /**
  * The start of a selection moves nothing. The row under the finger stays under the finger,
@@ -77,6 +78,7 @@ class SelectionLayoutTest {
                 isSelected = selecting,
                 onOpen = {}, onPlay = {}, onToggle = {}, onDownload = {}, onRemoveDownload = {},
                 onPlayNext = {}, onAddToQueue = {}, onSetFinished = {},
+                cover = { RowCover(null, "li_pod", CoverKind.PODCAST) },
                 modifier = Modifier.testTag("row"),
             )
         }

@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -55,12 +56,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -207,6 +206,7 @@ fun QueueScreen(
                     selectionActive = state.selectionActive,
                     selectedIds = state.selectedIds,
                     onToggleSelection = viewModel::toggleSelection,
+                    coverUrlFor = state::coverUrl,
                 )
             }
         }
@@ -273,6 +273,7 @@ internal fun ReorderableQueue(
     onMove: (key: String, order: List<String>) -> Unit,
     onToggleSelection: (String) -> Unit,
     modifier: Modifier = Modifier,
+    coverUrlFor: (itemId: String) -> String? = { null },
 ) {
     val listState = rememberLazyListState()
     val reorder = remember(listState) { QueueReorder(listState) }
@@ -289,9 +290,6 @@ internal fun ReorderableQueue(
         contentPadding = PaddingValues(bottom = 32.dp),
         modifier = modifier.reorderByDrag(reorder, enabled = !selectionActive, queued = queued, onMove = onMove),
     ) {
-        // Wide enough for the largest ordinal in the list, so every row starts its title at
-        // the same place.
-        val widestOrdinal = "0".repeat(order.size.toString().length)
         itemsIndexed(order, key = { _, key -> key }) { index, key ->
             val item = byKey[key] ?: return@itemsIndexed
             val isDragging = key == reorder.heldKey
@@ -324,7 +322,7 @@ internal fun ReorderableQueue(
                     .zIndex(if (isDragging) 1f else 0f)
                     .graphicsLayer { translationY = if (isDragging) reorder.heldTranslation() else 0f },
                 moves = moves,
-                widestOrdinal = widestOrdinal,
+                coverUrl = coverUrlFor(item.libraryItemId),
                 isDragging = isDragging,
                 selectionActive = selectionActive,
                 isSelected = key in selectedIds,
@@ -350,7 +348,7 @@ internal fun QueueRowView(
     modifier: Modifier = Modifier,
     /** "Move up" and "Move down" for TalkBack, on the node it focuses. */
     moves: List<CustomAccessibilityAction> = emptyList(),
-    widestOrdinal: String = "00",
+    coverUrl: String? = null,
     isDragging: Boolean = false,
     selectionActive: Boolean = false,
     isSelected: Boolean = false,
@@ -386,41 +384,33 @@ internal fun QueueRowView(
             if (selectionActive) {
                 Checkbox(checked = isSelected, onCheckedChange = null)
             } else {
-                // One marker with no gap in it: the touch target of the handle is wide, and a
-                // gap after it would take that width from the title.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // A drag that starts here needs no long press: [reorderByDrag] reads the
-                    // touch by its place. No words: TalkBack cannot drag, and it has the
-                    // moves as actions of the row.
-                    Box(
-                        Modifier.size(QUEUE_HANDLE_SIZE).testTag(QUEUE_HANDLE_TAG),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Default.DragHandle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    // An invisible copy of the widest number sets the width, so it follows the
-                    // font size and no row shifts against the next.
-                    Box(Modifier.widthIn(min = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                        Text(
-                            widestOrdinal,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            modifier = Modifier.alpha(0f).clearAndSetSemantics {},
-                        )
-                        Text(
-                            "$position",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
+                // A drag that starts here needs no long press: [reorderByDrag] reads the
+                // touch by its place. No words: TalkBack cannot drag, and it has the
+                // moves as actions of the row. The position is under the handle, in the
+                // width that the touch target takes anyway, and the title keeps the rest.
+                Column(
+                    Modifier
+                        .width(QUEUE_HANDLE_SIZE)
+                        .heightIn(min = QUEUE_HANDLE_SIZE)
+                        .testTag(QUEUE_HANDLE_TAG),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        Icons.Default.DragHandle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        "$position",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
             }
+            RowCover(coverUrl, item.libraryItemId, rowCoverKind(item.episodeId))
             Column(Modifier.weight(1f)) {
                 Text(
                     item.title.ifBlank { "Not in this library any more" },

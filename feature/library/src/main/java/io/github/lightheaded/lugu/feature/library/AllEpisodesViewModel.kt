@@ -47,6 +47,8 @@ import kotlinx.coroutines.launch
 data class AllEpisodesRow(
     val row: EpisodeRow,
     val podcastTitle: String,
+    /** The address of the podcast's cover. */
+    val coverUrl: String? = null,
 ) {
     val itemId: String get() = row.episode.libraryItemId
     val episodeId: String get() = row.episode.id
@@ -246,6 +248,8 @@ class AllEpisodesViewModel @Inject constructor(
                             AllEpisodesRow(
                                 row = EpisodeRow(found.episode, progressByKey[key], downloadByKey[key]),
                                 podcastTitle = found.podcastTitle,
+                                // The grid's width, so a cover it already loaded comes from the cache.
+                                coverUrl = "${current.baseUrl}/api/items/${found.episode.libraryItemId}/cover?width=400",
                             )
                         }
                     }

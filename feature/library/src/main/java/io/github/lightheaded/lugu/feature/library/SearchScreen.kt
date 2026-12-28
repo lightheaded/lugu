@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -52,7 +51,7 @@ import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.sync.EpisodeHit
 import io.github.lightheaded.lugu.core.sync.SearchEverything
-import io.github.lightheaded.lugu.core.ui.CoverImage
+import io.github.lightheaded.lugu.core.ui.CoverKind
 import java.util.Locale
 
 /**
@@ -217,6 +216,7 @@ internal fun SearchContent(
             }
             section("episodes", "Episodes", results.episodes, { it.episodeId }) { hit ->
                 ListItem(
+                    leadingContent = { RowCover(coverUrlFor(hit.itemId), hit.itemId, CoverKind.PODCAST) },
                     headlineContent = { Text(hit.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
                         Text(episodeHitSubline(hit), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -258,13 +258,7 @@ private fun SectionHeader(label: String, count: Int) {
 private fun ItemResultRow(item: LibraryItem, subline: String?, coverUrl: String?, onClick: () -> Unit) {
     ListItem(
         leadingContent = {
-            CoverImage(
-                url = coverUrl,
-                seed = item.id,
-                kind = item.coverKind,
-                shape = RoundedCornerShape(6.dp),
-                modifier = Modifier.size(48.dp),
-            )
+            RowCover(coverUrl, item.id, item.coverKind)
         },
         headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         // Two lines, so that a long author does not cut the narrator off.

@@ -255,6 +255,7 @@ fun DownloadsScreen(
             queueSection(
                 state = state,
                 drag = drag,
+                coverUrlFor = viewModel::coverUrl,
                 onOpen = { openDownload(it, onOpenItem, onOpenEpisode) },
                 onPause = viewModel::pause,
                 onResume = viewModel::resume,
@@ -302,6 +303,7 @@ fun DownloadsScreen(
                     onRetry = { viewModel.retry(download) },
                     onExplain = { viewModel.explain(download) },
                     credit = downloadCredit(download, state.narrators),
+                    coverUrl = viewModel.coverUrl(download.libraryItemId),
                     // A deleted row slides out, and an undone one slides back, so the eye
                     // sees which row it was.
                     modifier = Modifier.animateItem(),
@@ -361,6 +363,7 @@ internal fun DownloadRowView(
     modifier: Modifier = Modifier,
     /** The author and the narrator, on one line where they fit and on two where they do not. */
     credit: String? = downloadCredit(download, emptyMap()),
+    coverUrl: String? = null,
 ) {
     val status = rowStatusOf(download)
     val failure = status as? RowStatus.Failure
@@ -403,6 +406,7 @@ internal fun DownloadRowView(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        RowCover(coverUrl, download.libraryItemId, rowCoverKind(download.episodeId))
         Column(Modifier.weight(1f)) {
             Text(
                 download.title,
@@ -564,6 +568,7 @@ internal class QueueDrag(private val listState: LazyListState) {
 private fun LazyListScope.queueSection(
     state: DownloadsUiState,
     drag: QueueDrag,
+    coverUrlFor: (itemId: String) -> String?,
     onOpen: (DownloadStatus) -> Unit,
     onPause: (DownloadStatus) -> Unit,
     onResume: (DownloadStatus) -> Unit,
@@ -588,6 +593,7 @@ private fun LazyListScope.queueSection(
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
             credit = downloadCredit(download, state.narrators),
+            coverUrl = coverUrlFor(download.libraryItemId),
             selectionActive = state.selectionActive,
             isSelected = download.rowKey in state.selectedIds,
             onToggle = { onToggle(download) },
@@ -624,6 +630,7 @@ private fun LazyListScope.queueSection(
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
             credit = downloadCredit(download, state.narrators),
+            coverUrl = coverUrlFor(download.libraryItemId),
             selectionActive = state.selectionActive,
             isSelected = download.rowKey in state.selectedIds,
             onToggle = { onToggle(download) },
@@ -729,6 +736,7 @@ internal fun DownloadQueueRowView(
     isDragging: Boolean = false,
     /** The author and the narrator, as on a downloaded row. */
     credit: String? = downloadCredit(download, emptyMap()),
+    coverUrl: String? = null,
     selectionActive: Boolean = false,
     isSelected: Boolean = false,
     onToggle: () -> Unit = {},
@@ -762,7 +770,8 @@ internal fun DownloadQueueRowView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            RowCover(coverUrl, download.libraryItemId, rowCoverKind(download.episodeId))
+            Column(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp)) {
                 Text(
                     download.title.ifBlank { "Not in this library any more" },
                     style = MaterialTheme.typography.bodyLarge,

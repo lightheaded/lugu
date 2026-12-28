@@ -4,9 +4,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,6 +78,15 @@ class EpisodesPaneTest {
         draw()
         compose.onNodeWithText("Riverton Dawn").performClick()
         assertThat(calls).containsExactly("open ep_1")
+    }
+
+    @Test
+    fun `each row starts with its podcast's cover, and a tap on it opens the episode`() {
+        draw()
+        val covers = compose.onAllNodesWithTag(ROW_COVER_TAG, useUnmergedTree = true)
+        covers.assertCountEquals(2)
+        covers[1].performTouchInput { click() }
+        assertThat(calls).containsExactly("open ep_2")
     }
 
     @Test

@@ -75,7 +75,12 @@ data class QueueUiState(
     val selectedIds: Set<String> = emptySet(),
     /** False until Room has answered once, so "Nothing queued" does not flash on the way in. */
     val loaded: Boolean = false,
-)
+    /** The server of the account, for the covers. */
+    val baseUrl: String? = null,
+) {
+    /** The grid's width, so a cover the grid already loaded comes from the cache. */
+    fun coverUrl(itemId: String): String? = baseUrl?.let { "$it/api/items/$itemId/cover?width=400" }
+}
 
 /**
  * A change that has happened and can still be taken back.
@@ -146,6 +151,7 @@ class QueueViewModel @Inject constructor(
                         selectionActive = onScreen.active,
                         selectedIds = onScreen.ids,
                         loaded = true,
+                        baseUrl = current.baseUrl,
                     )
                 }
             }

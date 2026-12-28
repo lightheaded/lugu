@@ -133,6 +133,7 @@ one row at a time.
 | **Library selection does not scope what is shown** — podcasts appear when only audiobooks is selected | fixed 15 Aug |
 | **Let a media type be switched off entirely**, so someone who never listens to podcasts never sees them | done 15 Aug |
 | **An episode row shows only its title and length** — no date, no season or episode number | done 15 Aug |
+| **An episode row has no picture**, so a show is not recognisable at a glance. `RowCover` starts each row of Episodes, Search, Downloads and Up next. One podcast's own page has none: every row would repeat the picture at its top | done 28 Dec |
 | **The grid shows no progress for a podcast** | done 17 Aug |
 | **Sort and filter on the downloads screen are not remembered** | done 17 Aug |
 
