@@ -12,6 +12,7 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -255,6 +256,9 @@ private fun NavHostController.navigateFromResumed(route: String) {
 private const val PAGE_MS = 230
 private const val PLAYER_MS = 300
 
+/** How the player moves. A swipe down reads it backwards, to stay under the finger. */
+private val PLAYER_EASING = FastOutSlowInEasing
+
 private fun NavBackStackEntry.isPlayer(): Boolean = destination.route == Routes.PLAYER
 
 /*
@@ -297,7 +301,7 @@ private val pagePopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -
 
 private val pagePopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
     if (initialState.isPlayer()) {
-        slideOutVertically(tween(PLAYER_MS)) { it } + fadeOut(tween(PLAYER_MS))
+        slideOutVertically(tween(PLAYER_MS, easing = PLAYER_EASING)) { it } + fadeOut(tween(PLAYER_MS))
     } else {
         slideOutOfContainer(
             AnimatedContentTransitionScope.SlideDirection.End,
@@ -777,9 +781,10 @@ private fun LuguApp(
                 )
             }
 
-            composable(Routes.PLAYER) {
+            composable(Routes.PLAYER) { entry ->
                 PlayerScreen(
                     onBack = { navController.popBackStack() },
+                    swipeDown = rememberSwipeBack(entry, PLAYER_EASING),
                     // The cover and title lead to what plays (the episode, for a podcast), and
                     // the lines under them to the author, the narrator, the series or the
                     // podcast. See `PlayerLink`.

@@ -664,7 +664,7 @@ Where: `PlayerScreen.kt:374-383` · `PlayerTime.kt:20`
 
 ### No gestures anywhere in the player
 
-**Status 19 November.** Hold to scan is done. The swipes are in [#28](https://github.com/lightheaded/lugu/issues/28).
+**Status 28 December.** Hold to scan is done. A swipe down closes the full player with the predictive back animation (`feat(player)`). A swipe on the mini player is not built (see [BACKLOG.md](BACKLOG.md)).
 
 **Severity: medium.**
 

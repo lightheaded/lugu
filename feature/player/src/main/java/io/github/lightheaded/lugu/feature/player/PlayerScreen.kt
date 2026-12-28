@@ -127,6 +127,8 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onOpenLink: (PlayerLink) -> Unit = {},
     onOpenQueue: () -> Unit = {},
+    /** What a swipe down does. Null for a player that a swipe does not close. */
+    swipeDown: SwipeDownHandler? = null,
     modifier: Modifier = Modifier,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
@@ -300,7 +302,7 @@ fun PlayerScreen(
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.swipeDownToClose(LocalSwipeDownGate.current, swipeDown),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -1170,7 +1172,7 @@ internal fun SeekBar(
         onValueChangeFinished = onScrubFinished,
         enabled = enabled,
         valueRange = 0f..(durationSec.toFloat().coerceAtLeast(1f)),
-        modifier = modifier.semantics {
+        modifier = modifier.blocksSwipeDown().semantics {
             contentDescription = "Playback position"
             // Without this a Slider announces a percentage, which on a forty-hour
             // book is the least useful number available: "43 percent" is four
