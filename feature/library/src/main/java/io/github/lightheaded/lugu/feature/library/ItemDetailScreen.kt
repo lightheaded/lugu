@@ -286,6 +286,17 @@ fun ItemDetailScreen(
                 }
             }
 
+            // Last on a book page: the facts that choose between two recordings must not push
+            // the play button or the blurb down for somebody who has chosen already.
+            if (item.mediaType == MediaType.BOOK && state.details.isNotEmpty()) {
+                item {
+                    BookDetailsSection(
+                        details = state.details,
+                        onOpenNarrator = { onBrowseGroup(BrowseKind.NARRATORS.id, it) },
+                    )
+                }
+            }
+
             // Only a podcast has a trim, and only a podcast's page offers one: an intro is
             // the same fifteen seconds on every episode of one show, which is what makes it
             // worth setting once here rather than in a settings screen listing every show.
@@ -917,9 +928,12 @@ internal fun trimStatusLine(trim: PodcastTrim, isOwn: Boolean): String {
 internal fun trimChoiceLabel(seconds: Int): String =
     if (seconds <= 0) "None" else formatShortSeconds(seconds)
 
-/** Whether there is anything to link to at all: a podcast often has none of the three. */
+/**
+ * Whether there is anything to say there at all: a podcast often has none of the three. A book
+ * always has, because a missing narrator is said too.
+ */
 private val LibraryItem.hasBrowseLinks: Boolean
-    get() = listOfNotNull(authorName, narratorName, seriesName).any { it.isNotBlank() }
+    get() = mediaType == MediaType.BOOK || listOfNotNull(authorName, narratorName, seriesName).any { it.isNotBlank() }
 
 /**
  * The author, the narrator and the series, as links to their own pages.
@@ -929,6 +943,13 @@ private val LibraryItem.hasBrowseLinks: Boolean
  * keeps a 48 dp row, so it stays easy to hit, and a long name wraps to a second line.
  * Keeping the three together also makes them look like what they are — the same kind of
  * thing, leading to the same kind of page.
+ *
+ * A book with no narrator says "Narrator unknown", which is no link because it leads nowhere.
+ * Said rather than left out, so that the gap is seen and can be filled on the server.
+ *
+ * Several narrators are one link, "Read by A, B". The server joins them into one string and the
+ * mirror groups by it, so the page of "A, B" holds the books that those two read together. A
+ * link per name would miss: the page of "A" holds only the books that A read alone.
  *
  * The series is linked by its *title*, never by the string the server sends: that string
  * has the volume number baked into it, so linking with it would lead to a page holding
@@ -967,12 +988,22 @@ private fun BrowseGroupLinks(
                 onClick = { onBrowseGroup(BrowseKind.AUTHORS.id, author) },
             )
         }
-        item.narratorName?.takeIf { it.isNotBlank() }?.let { narrator ->
+        val narrator = item.narratorName?.takeIf { it.isNotBlank() }
+        if (narrator != null) {
             BrowseGroupLink(
                 name = narrator,
                 onClick = { onBrowseGroup(BrowseKind.NARRATORS.id, narrator) },
                 prefix = "Read by",
             )
+        } else if (item.mediaType == MediaType.BOOK) {
+            // As tall as a link, so the lines keep one rhythm.
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                Text(
+                    "Narrator unknown",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         // One link per series, because a book that ends one trilogy and opens another is
         // two facts about it and only ever showed as one.

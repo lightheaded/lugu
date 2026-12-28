@@ -57,6 +57,7 @@ import io.github.lightheaded.lugu.core.download.DownloadStatus
 import io.github.lightheaded.lugu.core.model.EpisodeSort
 import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.Library
+import io.github.lightheaded.lugu.core.model.ItemFacts
 import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.MediaProgress
@@ -348,6 +349,18 @@ private val LIGHTHOUSE = book(
     hours = 11.5,
     description = "A keeper who has not spoken to anyone in four months finds the lamp " +
         "already lit, and has to decide which of the two of them is wrong.",
+)
+
+private val LIGHTHOUSE_FACTS = ItemFacts(
+    publishedYear = "2019",
+    publisher = "Harbour Press",
+    genres = listOf("Mystery", "Sea stories"),
+    language = "English",
+    isbn = "978-0-00-000000-2",
+    isAbridged = true,
+    audioFileCount = 12,
+    audioCodecs = listOf("mp3"),
+    audioBitRates = 64_000L..128_000L,
 )
 
 private val GRID_BOOKS = listOf(
@@ -822,6 +835,7 @@ private fun BookPagePreview() {
             )
         }
         item { Text(LIGHTHOUSE.description.orEmpty(), style = MaterialTheme.typography.bodyMedium) }
+        item { BookDetailsSection(details = bookDetails(LIGHTHOUSE, LIGHTHOUSE_FACTS), onOpenNarrator = {}) }
     }
 }
 

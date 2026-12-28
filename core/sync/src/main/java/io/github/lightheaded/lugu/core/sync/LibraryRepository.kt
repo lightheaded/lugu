@@ -260,7 +260,7 @@ class LibraryRepository @Inject constructor(
         }
 
     /**
-     * The year, the publisher and the genres of an item, from the payload the mirror keeps.
+     * What a details view shows of an item beyond its columns, from the payload the mirror keeps.
      * See [ItemFacts]. Read from Room, so it is there with no signal.
      */
     fun observeItemFacts(account: ActiveAccount, itemId: String): Flow<ItemFacts> =
@@ -601,7 +601,12 @@ class LibraryRepository @Inject constructor(
             if (response.results.isEmpty()) break
             total = response.total.takeIf { it > 0 } ?: response.results.size
 
-            val entities = response.results.map { it.toEntity(account, libraryId, startedAt) }
+            val withAudio = itemDao
+                .payloadsWithAudioFiles(account.serverId, account.userId, response.results.map { it.id })
+                .associate { it.id to it.rawJson }
+            val entities = response.results.map {
+                it.withAudioFilesOf(withAudio[it.id]).toEntity(account, libraryId, startedAt)
+            }
             noteNewBooks(account, newBookPass, entities)
             itemDao.upsertAll(entities)
             ftsDao.replaceAll(account.serverId, account.userId, entities.map { it.toFtsRow() })
@@ -1030,11 +1035,45 @@ internal fun EpisodeEntity.toDomain(): PodcastEpisode = PodcastEpisode(
  */
 internal fun itemFactsOf(rawJson: String?): ItemFacts {
     if (rawJson.isNullOrBlank()) return ItemFacts.NONE
-    val metadata = runCatching { AbsJson.decodeFromString(LibraryItemDto.serializer(), rawJson) }
-        .getOrNull()?.media?.metadata ?: return ItemFacts.NONE
+    val media = decodePayload(rawJson)?.media ?: return ItemFacts.NONE
+    val metadata = media.metadata
+    // A file flagged `exclude` is on the server and never plays, so it is no part of the audio.
+    val files = media.audioFiles.filterNot { it.exclude }
+    val bitRates = files.mapNotNull { it.bitRate }.filter { it > 0 }
     return ItemFacts(
-        publishedYear = metadata.publishedYear?.trim()?.takeIf { it.isNotEmpty() },
-        publisher = metadata.publisher?.trim()?.takeIf { it.isNotEmpty() },
-        genres = metadata.genres.map(String::trim).filter(String::isNotEmpty),
+        publishedYear = metadata?.publishedYear.clean(),
+        publisher = metadata?.publisher.clean(),
+        genres = metadata?.genres.orEmpty().clean(),
+        language = metadata?.language.clean(),
+        tags = media.tags.clean(),
+        isbn = metadata?.isbn.clean(),
+        asin = metadata?.asin.clean(),
+        isAbridged = metadata?.abridged == true,
+        audioFileCount = files.size.takeIf { it > 0 } ?: media.numTracks ?: 0,
+        audioCodecs = files.mapNotNull { it.codec.clean() ?: it.format.clean() }.distinct(),
+        audioBitRates = if (bitRates.isEmpty()) null else bitRates.min()..bitRates.max(),
     )
 }
+
+/**
+ * This payload with the audio files of the [stored] one, when it has none itself.
+ *
+ * The library listing leaves the audio files out, and its rows replace the stored ones. So
+ * without this, each sync would drop the codec and the bitrate that the last visit to the
+ * book's page brought, and the page could not show them offline. The size must match: when
+ * it changed, the files changed too, and the old facts would be wrong.
+ */
+internal fun LibraryItemDto.withAudioFilesOf(stored: String?): LibraryItemDto {
+    val media = media ?: return this
+    if (stored == null || media.audioFiles.isNotEmpty() || media.size == null) return this
+    val known = decodePayload(stored)?.media ?: return this
+    if (known.size != media.size) return this
+    return copy(media = media.copy(audioFiles = known.audioFiles))
+}
+
+private fun decodePayload(rawJson: String): LibraryItemDto? =
+    runCatching { AbsJson.decodeFromString(LibraryItemDto.serializer(), rawJson) }.getOrNull()
+
+private fun String?.clean(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun List<String>.clean(): List<String> = map(String::trim).filter(String::isNotEmpty)

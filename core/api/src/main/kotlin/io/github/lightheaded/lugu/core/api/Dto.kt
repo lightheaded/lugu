@@ -144,6 +144,10 @@ data class MetadataDto(
     val publisher: String? = null,
     val language: String? = null,
     val genres: List<String> = emptyList(),
+    val isbn: String? = null,
+    val asin: String? = null,
+    /** In the minified payload too, so every synced book has it. */
+    val abridged: Boolean = false,
     val explicit: Boolean = false,
     /** Podcast metadata uses `author` where books use `authorName`. */
     val author: String? = null,
@@ -187,6 +191,9 @@ data class AudioFileDto(
     val duration: Double = 0.0,
     val mimeType: String? = null,
     val codec: String? = null,
+    /** The container in ffprobe's words, such as "QuickTime / MOV". */
+    val format: String? = null,
+    /** Bits per second. */
     val bitRate: Long? = null,
     val metadata: FileMetadataDto? = null,
     /** Files the server will not play. Excluded from `media.tracks` and from downloads. */

@@ -12,11 +12,13 @@ import io.github.lightheaded.lugu.core.download.CoverVersions
 import io.github.lightheaded.lugu.core.download.DownloadRepository
 import io.github.lightheaded.lugu.core.download.DownloadStatus
 import io.github.lightheaded.lugu.core.model.EpisodeSort
+import io.github.lightheaded.lugu.core.model.ItemFacts
 import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.ListControls
 import io.github.lightheaded.lugu.core.model.ListFacts
 import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.MediaProgress
+import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastEpisode
 import io.github.lightheaded.lugu.core.model.PodcastTrim
 import io.github.lightheaded.lugu.core.model.SeriesRef
@@ -160,6 +162,8 @@ data class ItemDetailUiState(
      * both, carrying the second one's number.
      */
     val series: List<SeriesRef> = emptyList(),
+    /** The rows under "Details". Always empty for a podcast. */
+    val details: List<BookDetail> = emptyList(),
     /** What this show trims from each episode — its own, or the default it is following. */
     val trim: PodcastTrim = PodcastTrim.NONE,
     /**
@@ -243,6 +247,7 @@ internal data class ProgressBefore(
 private data class ItemDetailExtras(
     val collections: List<CollectionChoice> = emptyList(),
     val series: List<SeriesRef> = emptyList(),
+    val facts: ItemFacts = ItemFacts.NONE,
     val trim: PodcastTrim = PodcastTrim.NONE,
     val trimIsOwn: Boolean = false,
     val fetchingNewEpisodes: Boolean = false,
@@ -399,14 +404,19 @@ class ItemDetailViewModel @Inject constructor(
             if (current == null) flowOf(emptyList()) else libraryRepository.observeSeriesFor(current, itemId)
         }
 
+    private val itemFacts: Flow<ItemFacts> = account
+        .flatMapLatest { current ->
+            if (current == null) flowOf(ItemFacts.NONE) else libraryRepository.observeItemFacts(current, itemId)
+        }
+
     private val extras: Flow<ItemDetailExtras> = combine(
         collectionChoices,
-        seriesMemberships,
+        combine(seriesMemberships, itemFacts, ::Pair),
         playbackPrefs.observeTrimFor(itemId),
         trimIsOwn,
         combine(fetchingNewEpisodes, refreshingCover) { fetching, refreshing -> fetching to refreshing },
-    ) { choices, series, trim, isOwn, (fetching, refreshing) ->
-        ItemDetailExtras(choices, series, trim, isOwn, fetching, refreshing)
+    ) { choices, (series, facts), trim, isOwn, (fetching, refreshing) ->
+        ItemDetailExtras(choices, series, facts, trim, isOwn, fetching, refreshing)
     }
 
     /**
@@ -441,6 +451,8 @@ class ItemDetailViewModel @Inject constructor(
             selectedIds = onScreen.ids,
             collections = extra.collections,
             series = extra.series,
+            details = base.item?.takeIf { it.mediaType == MediaType.BOOK }
+                ?.let { bookDetails(it, extra.facts) }.orEmpty(),
             trim = extra.trim,
             trimIsOwn = extra.trimIsOwn,
             fetchingNewEpisodes = extra.fetchingNewEpisodes,

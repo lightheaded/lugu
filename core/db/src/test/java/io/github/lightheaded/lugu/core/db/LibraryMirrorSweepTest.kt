@@ -101,6 +101,28 @@ class LibraryMirrorSweepTest {
         assertThat(dao.countInLibrary(serverId, userId, "lib2")).isEqualTo(1)
     }
 
+    /** What the sync carries over: only the books whose page brought their audio files. */
+    @Test
+    fun `only the payloads that list audio files are read back`() = runTest {
+        val dao = db.libraryItemDao()
+        val opened = """{"id":"opened","media":{"audioFiles":[{"index":1,"codec":"mp3"}]}}"""
+        val listed = """{"id":"listed","media":{"audioFiles":[]}}"""
+        val quoting = """{"id":"quoting","media":{"metadata":{"description":"\"audioFiles\":[{"},"audioFiles":[]}}"""
+        dao.upsertAll(
+            listOf(
+                book(id = "opened", syncedAtMs = 1).copy(rawJson = opened),
+                book(id = "listed", syncedAtMs = 1).copy(rawJson = listed),
+                book(id = "quoting", syncedAtMs = 1).copy(rawJson = quoting),
+                book(id = "bare", syncedAtMs = 1),
+                book(id = "not-asked", syncedAtMs = 1).copy(rawJson = opened),
+            ),
+        )
+
+        val found = dao.payloadsWithAudioFiles(serverId, userId, listOf("opened", "listed", "quoting", "bare"))
+
+        assertThat(found).containsExactly(ItemPayloadRow("opened", opened))
+    }
+
     private fun book(
         id: String = "lighthouse-falls",
         syncedAtMs: Long,

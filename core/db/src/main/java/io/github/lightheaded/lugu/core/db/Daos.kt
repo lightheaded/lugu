@@ -489,6 +489,23 @@ interface LibraryItemDao {
     fun observeSearchable(serverId: String, userId: String, libraryIds: List<String>): Flow<List<ItemSearchRow>>
 
     /**
+     * The stored payloads of these books that list audio files, which only the ones whose page
+     * was opened do. The library sync reads them before it writes over them.
+     *
+     * The match is on the text that lugu's own serializer writes. A quote inside a
+     * description is escaped there, so no description can match. The length bound keeps a
+     * payload that no cursor window can hold from failing the whole sync.
+     */
+    @Query(
+        """
+        SELECT id, rawJson FROM library_item
+        WHERE serverId = :serverId AND userId = :userId AND id IN (:ids) AND mediaType = 'BOOK'
+          AND LENGTH(rawJson) < 500000 AND rawJson LIKE '%"audioFiles":[{%'
+        """,
+    )
+    suspend fun payloadsWithAudioFiles(serverId: String, userId: String, ids: List<String>): List<ItemPayloadRow>
+
+    /**
      * What the server got last, newest first, books and podcasts alike.
      *
      * Listening state is left out on purpose: the question is what is new, and a book that
@@ -2232,6 +2249,12 @@ data class DownloadSeriesPlace(
     val libraryItemId: String,
     val seriesTitle: String,
     val seriesSequence: Double?,
+)
+
+/** One item's stored server payload. See [LibraryItemDao.payloadsWithAudioFiles]. */
+data class ItemPayloadRow(
+    val id: String,
+    val rawJson: String,
 )
 
 /** Who reads one downloaded book. See [DownloadDao.observeNarrators]. */
