@@ -2,6 +2,7 @@ package io.github.lightheaded.lugu.core.sync
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -16,6 +17,7 @@ import io.github.lightheaded.lugu.core.model.MediaType
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -90,10 +92,9 @@ data class LibrarySettings(
      */
     val podcastSort: ItemSort = ItemSort.TITLE,
     val itemFilter: ListFilter = ListFilter.ALL,
-    val episodeSort: EpisodeSort = EpisodeSort.NEWEST,
-    val episodeFilter: ListFilter = ListFilter.ALL,
     /**
-     * The episodes view's own ordering and filter, kept apart from one podcast's.
+     * The episodes view's own ordering and filter, kept apart from each podcast's. Those are
+     * not here, because there is a pair for each show: see [LibraryPrefs.observeEpisodeList].
      *
      * Somebody who works through one show oldest-first does not want the episodes of every
      * show listed oldest-first too.
@@ -192,6 +193,45 @@ fun defaultGroupSort(kind: BrowseKind): ItemSort = when (kind) {
  */
 internal fun storedPodcastSort(own: String?, shared: String?): ItemSort = ItemSort.fromId(own ?: shared)
 
+/** How one podcast's page orders and filters its episodes. */
+data class EpisodeListChoice(
+    val sort: EpisodeSort = EpisodeSort.NEWEST,
+    val filter: ListFilter = ListFilter.ALL,
+)
+
+/**
+ * One podcast's sort and filter, keyed on the podcast as its trim is.
+ *
+ * Every show used to share one pair, so a filter left on one show hid the episodes of the
+ * next. The old shared sort is still what a show with no choice of its own starts from. The
+ * old shared filter is not read any more.
+ */
+internal object EpisodeListKeys {
+    val SHARED_SORT = stringPreferencesKey("episode_sort")
+    val OLD_SHARED_FILTER = stringPreferencesKey("episode_filter")
+
+    fun sort(podcastId: String) = stringPreferencesKey("episode_sort_$podcastId")
+    fun filter(podcastId: String) = stringPreferencesKey("episode_filter_$podcastId")
+}
+
+internal fun Preferences.episodeListOf(podcastId: String) = EpisodeListChoice(
+    sort = EpisodeSort.fromId(this[EpisodeListKeys.sort(podcastId)] ?: this[EpisodeListKeys.SHARED_SORT]),
+    filter = ListFilter.fromId(this[EpisodeListKeys.filter(podcastId)]),
+)
+
+/** A show set back to the start value keeps no key, so the store holds only real choices. */
+internal fun MutablePreferences.putEpisodeSort(podcastId: String, sort: EpisodeSort) {
+    val key = EpisodeListKeys.sort(podcastId)
+    if (sort == EpisodeSort.fromId(this[EpisodeListKeys.SHARED_SORT])) remove(key) else this[key] = sort.id
+}
+
+/** "All" is the start value of every show, so it keeps no key. */
+internal fun MutablePreferences.putEpisodeFilter(podcastId: String, filter: ListFilter) {
+    remove(EpisodeListKeys.OLD_SHARED_FILTER)
+    val key = EpisodeListKeys.filter(podcastId)
+    if (filter == ListFilter.ALL) remove(key) else this[key] = filter.id
+}
+
 @Singleton
 class LibraryPrefs @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -256,12 +296,16 @@ class LibraryPrefs @Inject constructor(
         store.edit { it[ITEM_FILTER] = filter.id }
     }
 
-    suspend fun setEpisodeSort(sort: EpisodeSort) {
-        store.edit { it[EPISODE_SORT] = sort.id }
+    /** How [podcastId]'s page shows its episodes: its own choice, or the start value. */
+    fun observeEpisodeList(podcastId: String): Flow<EpisodeListChoice> =
+        store.data.map { it.episodeListOf(podcastId) }.distinctUntilChanged()
+
+    suspend fun setEpisodeSort(podcastId: String, sort: EpisodeSort) {
+        store.edit { it.putEpisodeSort(podcastId, sort) }
     }
 
-    suspend fun setEpisodeFilter(filter: ListFilter) {
-        store.edit { it[EPISODE_FILTER] = filter.id }
+    suspend fun setEpisodeFilter(podcastId: String, filter: ListFilter) {
+        store.edit { it.putEpisodeFilter(podcastId, filter) }
     }
 
     suspend fun setAllEpisodesSort(sort: EpisodeSort) {
@@ -319,8 +363,6 @@ class LibraryPrefs @Inject constructor(
         itemSort = ItemSort.fromId(this[ITEM_SORT]),
         podcastSort = storedPodcastSort(own = this[PODCAST_SORT], shared = this[ITEM_SORT]),
         itemFilter = ListFilter.fromId(this[ITEM_FILTER]),
-        episodeSort = EpisodeSort.fromId(this[EPISODE_SORT]),
-        episodeFilter = ListFilter.fromId(this[EPISODE_FILTER]),
         allEpisodesSort = EpisodeSort.fromId(this[ALL_EPISODES_SORT]),
         allEpisodesFilter = ListFilter.fromId(this[ALL_EPISODES_FILTER]),
         // Nothing stored means the declared default rather than [ItemSort.fromId]'s, which
@@ -359,8 +401,6 @@ class LibraryPrefs @Inject constructor(
         val ITEM_SORT = stringPreferencesKey("item_sort")
         val PODCAST_SORT = stringPreferencesKey("podcast_sort")
         val ITEM_FILTER = stringPreferencesKey("item_filter")
-        val EPISODE_SORT = stringPreferencesKey("episode_sort")
-        val EPISODE_FILTER = stringPreferencesKey("episode_filter")
         val ALL_EPISODES_SORT = stringPreferencesKey("all_episodes_sort")
         val ALL_EPISODES_FILTER = stringPreferencesKey("all_episodes_filter")
         val DOWNLOAD_SORT = stringPreferencesKey("download_sort")

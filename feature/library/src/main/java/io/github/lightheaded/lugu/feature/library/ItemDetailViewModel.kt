@@ -429,24 +429,24 @@ class ItemDetailViewModel @Inject constructor(
     val state: StateFlow<ItemDetailUiState> = combine(
         content,
         query,
-        libraryPrefs.settings,
+        libraryPrefs.observeEpisodeList(itemId),
         selection,
         extras,
-    ) { base, search, settings, picked, extra ->
+    ) { base, search, chosen, picked, extra ->
         val visible = ListControls.sortEpisodes(
             base.episodes.filter {
-                ListControls.matches(it.facts, settings.episodeFilter) &&
+                ListControls.matches(it.facts, chosen.filter) &&
                     ListControls.matches(it.facts, search)
             },
-            settings.episodeSort,
+            chosen.sort,
         ) { it.facts }
         val onScreen = picked.retaining(visible.map { it.episode.id })
         base.copy(
             episodes = visible,
             episodeCount = base.episodes.size,
             query = search,
-            episodeSort = settings.episodeSort,
-            episodeFilter = settings.episodeFilter,
+            episodeSort = chosen.sort,
+            episodeFilter = chosen.filter,
             selectionActive = onScreen.active,
             selectedIds = onScreen.ids,
             collections = extra.collections,
@@ -473,18 +473,19 @@ class ItemDetailViewModel @Inject constructor(
     }
 
     /**
-     * The ordering and the filter outlive the screen.
+     * The ordering and the filter outlive the screen, for this podcast only. A filter left on
+     * one show does not hide the episodes of the next.
      *
      * Someone who has put a thousand-episode feed into oldest-first is working through it
      * from the start, and having to say so again on every visit is the friction that ends
      * with them not bothering.
      */
     fun setSort(sort: EpisodeSort) {
-        viewModelScope.launch { libraryPrefs.setEpisodeSort(sort) }
+        viewModelScope.launch { libraryPrefs.setEpisodeSort(itemId, sort) }
     }
 
     fun setFilter(filter: ListFilter) {
-        viewModelScope.launch { libraryPrefs.setEpisodeFilter(filter) }
+        viewModelScope.launch { libraryPrefs.setEpisodeFilter(itemId, filter) }
     }
 
     /** The way out of an empty list: clears the search and the filter together. */

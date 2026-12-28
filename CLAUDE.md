@@ -141,7 +141,7 @@ Before you call the change done, search for `ListControlsBar(`, `SortOption(` an
 | Library grid (`LibraryScreen.kt`), in a podcast library behind the "All podcasts" link | `ItemSort` without `SIZE` and `ARRANGED`; `LATEST_EPISODE` in a podcast library only, `SERIES` in a book library only | `ListFilter.entries` |
 | Author, series and narrator pages (`BrowseGroupScreen` in `BrowseScreen.kt`) | `groupSortOptions`: `SERIES` first, no `AUTHOR` on an author page, no `SERIES` on a page of podcasts only | `ListFilter.entries` |
 | One collection (`CollectionScreen` in `CollectionsScreen.kt`) | `COLLECTION_SORT_OPTIONS`: `ARRANGED` ("Collection order") first | `ListFilter.entries` |
-| One podcast's episodes (`ItemDetailScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
+| One podcast's episodes (`ItemDetailScreen.kt`), remembered for each podcast | `EpisodeSort` | `ListFilter.entries` |
 | Episodes in the Library tab, which is what a podcast library opens on (`AllEpisodesScreen.kt`) | `EpisodeSort` | `ListFilter.entries` |
 | Downloads (`DownloadsScreen.kt`) | `DOWNLOAD_SORTS`, its own pick of `ItemSort`, with `SERIES` (each book's first series, from the mirror; episodes go last) | `DOWNLOAD_FILTERS` |
 | Authors, series and narrators lists (`BrowseScreen`) | `GroupSort`: name, most books | None: a filter asks about one item's listening state, and a name holds many. The page it opens has the filters |
@@ -153,7 +153,8 @@ Before you call the change done, search for `ListControlsBar(`, `SortOption(` an
 
 Each list remembers its own sort and filter in `LibraryPrefs`. A new list gets its own keys.
 All author pages share one pair of keys, all series pages one, all narrator pages one, and
-all collections one.
+all collections one. Each podcast's page has its own pair, keyed on the podcast as its trim
+is. A show that is set back to the start value keeps no key.
 
 The Downloads screen has two sections under one set of controls. The search and the filter
 act on both. The sort acts on the downloaded section only: the queue section keeps the

@@ -516,9 +516,9 @@ Where: `ItemDetailScreen.kt:257-264`
 
 Where: `ItemDetailScreen.kt:218-225, 239` · `EpisodeScreen.kt:200`
 
-### An episode filter left on one show reshapes every other show
+### ~~An episode filter left on one show reshapes every other show~~
 
-**Status 19 November.** The empty list names the filter and offers "Show all" (`fix(library)`). A filter per show is in [#26](https://github.com/lightheaded/lugu/issues/26).
+**Done.** 19 November: the empty list names the filter and offers "Show all" (`fix(library)`). 28 December: each podcast keeps its own sort and filter (`feat(library)`, [#26](https://github.com/lightheaded/lugu/issues/26)).
 
 **Severity: medium.**
 
