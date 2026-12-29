@@ -44,9 +44,12 @@ data class DownloadSettings(
     val notifyNewEpisodes: Boolean = false,
     /** Say when a book arrives in a library that has been opened on this phone. */
     val notifyNewBooks: Boolean = false,
+    /** True if a podcast has its own "download new episodes" switch on. See [NewEpisodeRule]. */
+    val hasNewEpisodeRule: Boolean = false,
 ) {
     val hasAutoDownloadRule: Boolean
-        get() = autoDownloadQueue || autoDownloadNextInSeries > 0 || autoDownloadLatestEpisodes > 0
+        get() = autoDownloadQueue || autoDownloadNextInSeries > 0 || autoDownloadLatestEpisodes > 0 ||
+            hasNewEpisodeRule
 
     /**
      * What the queue switch says under its title, on Up next and in Settings.
@@ -91,6 +94,19 @@ object SettledQueueKey {
     fun of(serverId: String, userId: String, itemId: String, episodeKey: String): String =
         "${prefix(serverId, userId)}$itemId#$episodeKey"
 }
+
+/**
+ * One podcast's "download new episodes" switch, while it is on.
+ *
+ * An episode is new if it was published after [sinceMs], the newest one the phone knew when
+ * the switch went on. So the switch never fetches the back catalogue.
+ *
+ * [settledIds] are the later episodes that the rule has done its work for, or that were
+ * there when the switch went on. A download that the listener removes thus stays away. It is
+ * a set and not a date that moves on, because the server can finish a newer episode before
+ * an older one, and a date would then pass over the older one.
+ */
+data class NewEpisodeRule(val sinceMs: Long, val settledIds: Set<String> = emptySet())
 
 @Singleton
 class DownloadPrefs @Inject constructor(
@@ -138,6 +154,61 @@ class DownloadPrefs @Inject constructor(
         store.edit { it[SETTLED_QUEUE_KEYS] = change(it[SETTLED_QUEUE_KEYS].orEmpty()) }
     }
 
+    /** The podcasts of one account that download their new episodes, by item id. */
+    fun observeNewEpisodeRules(serverId: String, userId: String): Flow<Map<String, NewEpisodeRule>> =
+        store.data.map { prefs ->
+            val prefix = NEW_EPISODES_SINCE + SettledQueueKey.prefix(serverId, userId)
+            prefs.asMap().keys.filter { it.name.startsWith(prefix) }.associate { key ->
+                val itemId = key.name.removePrefix(prefix)
+                itemId to NewEpisodeRule(
+                    sinceMs = prefs[newEpisodesSinceKey(serverId, userId, itemId)] ?: 0L,
+                    settledIds = prefs[newEpisodesSettledKey(serverId, userId, itemId)].orEmpty(),
+                )
+            }
+        }.distinctUntilChanged()
+
+    /** Switches one podcast's rule on with [rule], or off with null. On twice keeps the first. */
+    suspend fun setNewEpisodeRule(serverId: String, userId: String, itemId: String, rule: NewEpisodeRule?) {
+        val since = newEpisodesSinceKey(serverId, userId, itemId)
+        val settled = newEpisodesSettledKey(serverId, userId, itemId)
+        store.edit { prefs ->
+            if (rule == null) {
+                prefs.remove(since)
+                prefs.remove(settled)
+            } else if (prefs[since] == null) {
+                prefs[since] = rule.sinceMs
+                prefs[settled] = rule.settledIds
+            }
+        }
+    }
+
+    /** Marks episodes that the rule of one podcast must not fetch again. Nothing if it is off. */
+    suspend fun settleNewEpisodes(serverId: String, userId: String, itemId: String, episodeIds: Collection<String>) {
+        if (episodeIds.isEmpty()) return
+        val settled = newEpisodesSettledKey(serverId, userId, itemId)
+        store.edit { prefs ->
+            if (prefs[newEpisodesSinceKey(serverId, userId, itemId)] != null) {
+                prefs[settled] = prefs[settled].orEmpty() + episodeIds
+            }
+        }
+    }
+
+    /** Forgets the rules of an account that leaves the device. */
+    suspend fun clearNewEpisodeRules(serverId: String, userId: String) {
+        val account = SettledQueueKey.prefix(serverId, userId)
+        store.edit { prefs ->
+            prefs.asMap().keys
+                .filter { it.name.startsWith(NEW_EPISODES_SINCE + account) || it.name.startsWith(NEW_EPISODES_SETTLED + account) }
+                .forEach { prefs.remove(it) }
+        }
+    }
+
+    private fun newEpisodesSinceKey(serverId: String, userId: String, itemId: String) =
+        longPreferencesKey(NEW_EPISODES_SINCE + SettledQueueKey.prefix(serverId, userId) + itemId)
+
+    private fun newEpisodesSettledKey(serverId: String, userId: String, itemId: String) =
+        stringSetPreferencesKey(NEW_EPISODES_SETTLED + SettledQueueKey.prefix(serverId, userId) + itemId)
+
     suspend fun setAutoDownloadNextInSeries(count: Int) {
         store.edit { it[AUTO_DOWNLOAD_SERIES] = count.coerceIn(0, MAX_AUTO_DOWNLOAD) }
     }
@@ -164,12 +235,17 @@ class DownloadPrefs @Inject constructor(
         autoDownloadLatestEpisodes = this[AUTO_DOWNLOAD_EPISODES] ?: DEFAULTS.autoDownloadLatestEpisodes,
         notifyNewEpisodes = this[NOTIFY_NEW_EPISODES] ?: DEFAULTS.notifyNewEpisodes,
         notifyNewBooks = this[NOTIFY_NEW_BOOKS] ?: DEFAULTS.notifyNewBooks,
+        hasNewEpisodeRule = asMap().keys.any { it.name.startsWith(NEW_EPISODES_SINCE) },
     )
 
     private companion object {
         val DEFAULTS = DownloadSettings()
         const val MIN_CAP_BYTES = 512L * 1024 * 1024
         const val MAX_AUTO_DOWNLOAD = 10
+
+        /** Each is the start of a key, and the account and the podcast's item id follow. */
+        const val NEW_EPISODES_SINCE = "new_episodes_since:"
+        const val NEW_EPISODES_SETTLED = "new_episodes_settled:"
 
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val REQUIRES_CHARGING = booleanPreferencesKey("requires_charging")

@@ -853,6 +853,8 @@ private fun PodcastPagePreview() {
         // Photographed in its idle state. The busy state swaps the icon for a spinner,
         // which no picture can hold still, and the button keeps its size in both.
         item { GetNewEpisodesRow(fetching = false, onGetNewEpisodes = {}) }
+        item { DownloadAllRow(offer = downloadAllOffer(EPISODES, EpisodeSort.NEWEST), onDownloadAll = {}) }
+        item { DownloadNewEpisodesSwitch(enabled = true, onChange = {}) }
         // Above the episode list, where the screen puts it: it is a fact about the show,
         // and everything below this point is a fact about one episode.
         item {

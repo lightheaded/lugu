@@ -1519,6 +1519,21 @@ interface EpisodeDao {
     )
     fun observeSearchable(serverId: String, userId: String, libraryIds: List<String>): Flow<List<EpisodeSearchRow>>
 
+    /**
+     * The episodes of one podcast published after [sinceMs], oldest first: what the "download
+     * new episodes" switch of that podcast looks at. Ids only, because a watch reads this on
+     * each change of the table.
+     */
+    @Query(
+        """
+        SELECT id FROM episode
+        WHERE serverId = :serverId AND userId = :userId AND libraryItemId = :itemId
+          AND publishedAtMs > :sinceMs
+        ORDER BY publishedAtMs
+        """,
+    )
+    fun observeIdsPublishedAfter(serverId: String, userId: String, itemId: String, sinceMs: Long): Flow<List<String>>
+
     @Upsert
     suspend fun upsertAll(episodes: List<EpisodeEntity>)
 

@@ -23,18 +23,21 @@ import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.Clock
 import io.github.lightheaded.lugu.core.sync.DownloadPrefs
+import io.github.lightheaded.lugu.core.sync.NewEpisodeRule
 import io.github.lightheaded.lugu.core.sync.SettledQueueKey
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -83,6 +86,19 @@ enum class DownloadQueued {
     /** The session ended. The item waits in the queue for the next sign-in. */
     WAITING_FOR_SIGN_IN,
 }
+
+/** What [DownloadRepository.downloadEpisodes] did with each episode it was given, by id. */
+data class EpisodeBatch(
+    val queued: List<String>,
+    /** On the phone or in the queue before the call. */
+    val alreadyThere: List<String> = emptyList(),
+    /** Can never be downloaded: no audio files, or a format this phone cannot play. */
+    val refused: List<String> = emptyList(),
+    /** Left out, because they do not fit under [capBytes] with what the queue holds already. */
+    val noRoom: List<String> = emptyList(),
+    val outcome: DownloadQueued = DownloadQueued.QUEUED,
+    val capBytes: Long = 0,
+)
 
 /** What one pass of the queue pump did. */
 enum class PumpResult {
@@ -352,7 +368,121 @@ class DownloadRepository @Inject constructor(
             }
             throw failure
         }
-        val prepared = prepare(account, dto, itemId, episodeId)
+        enqueue(account, itemId, episodeId, prepare(account, dto, itemId, episodeId))
+        pumpLater()
+
+        // The picture, kept for as long as the audio is. Last, and unable to fail the
+        // download: a cover is how a book is recognised offline, but a book with no cover
+        // still plays, and an item whose server simply has no artwork is an ordinary state
+        // rather than an error. Doing it here rather than in the engine is deliberate — this
+        // is the one place that already holds the item id and knows a download was accepted.
+        runCatching { coverStore.fetch(itemId) }
+        DownloadQueued.QUEUED
+    }
+
+    /**
+     * Queues many episodes of one podcast, in the order of [episodeIds].
+     *
+     * One question to the server serves them all, because its answer holds the files of every
+     * episode. [download] in a loop would ask for the whole feed again for each one.
+     *
+     * The cap counts what the queue still has to fetch, which a single tap does not. A batch
+     * that ignored it would put hundreds of episodes into the queue that fail one by one. The
+     * first episode that does not fit ends the batch, so what comes down has no gaps.
+     *
+     * It runs on a scope that outlives the screen: somebody who asks for a whole podcast and
+     * leaves the page still gets the whole podcast.
+     */
+    suspend fun downloadEpisodes(
+        account: ActiveAccount,
+        itemId: String,
+        episodeIds: List<String>,
+    ): Result<EpisodeBatch> = lateScope.async { runCatching { queueEpisodes(account, itemId, episodeIds) } }.await()
+
+    private suspend fun queueEpisodes(account: ActiveAccount, itemId: String, episodeIds: List<String>): EpisodeBatch {
+        val capBytes = downloadPrefs.current().storageCapBytes
+        val (alreadyThere, wanted) = episodeIds.partition { id ->
+            val row = downloadDao.get(account.serverId, account.userId, itemId, episodeKeyOf(id))
+            row != null && row.state != DownloadState.FAILED &&
+                (row.state == DownloadState.COMPLETED || row.isInQueue())
+        }
+        if (wanted.isEmpty()) return EpisodeBatch(queued = emptyList(), alreadyThere = alreadyThere, capBytes = capBytes)
+
+        var outcome = DownloadQueued.QUEUED
+        val dto = try {
+            client.item(itemId, expanded = true)
+        } catch (failure: Exception) {
+            outcome = when {
+                DownloadQueue.isWaitForNetwork(failure) -> DownloadQueued.WAITING_FOR_NETWORK
+                DownloadQueue.isSessionEnded(failure) -> DownloadQueued.WAITING_FOR_SIGN_IN
+                else -> throw failure
+            }
+            null
+        }
+
+        var reserved = downloadDao.queue()
+            .filter { it.state != DownloadState.FAILED }
+            .sumOf { (it.bytesTotal - it.bytesDownloaded).coerceAtLeast(0) }
+        val queued = mutableListOf<String>()
+        val refused = mutableListOf<String>()
+        var noRoom = emptyList<String>()
+        for ((index, id) in wanted.withIndex()) {
+            try {
+                if (dto != null) {
+                    val prepared = prepare(account, dto, itemId, id, reserved)
+                    enqueue(account, itemId, id, prepared)
+                    reserved += prepared.estimatedBytes
+                } else {
+                    // No sizes without the server, so the length stands in for them.
+                    val length = episodeDao.byId(account.serverId, account.userId, id)?.durationSec ?: 0.0
+                    val estimate = (length * ASSUMED_BYTES_PER_SECOND).toLong()
+                    checkCap(estimate + reserved, capBytes)
+                    queueWithoutManifest(account, itemId, id)
+                    reserved += estimate
+                }
+                queued += id
+            } catch (refusal: DownloadRefusedException) {
+                if (refusal.refusal is DownloadRefusal.OverStorageCap) {
+                    noRoom = wanted.drop(index)
+                    break
+                }
+                refused += id
+            }
+        }
+        if (dto != null && queued.isNotEmpty()) {
+            pumpLater()
+            runCatching { coverStore.fetch(itemId) }
+        }
+        return EpisodeBatch(queued, alreadyThere, refused, noRoom, outcome, capBytes)
+    }
+
+    /** Whether this podcast's new episodes download by themselves. */
+    fun observeDownloadsNewEpisodes(account: ActiveAccount, itemId: String): Flow<Boolean> =
+        downloadPrefs.observeNewEpisodeRules(account.serverId, account.userId)
+            .map { itemId in it }
+            .distinctUntilChanged()
+
+    /**
+     * Switches the download of new episodes on or off for one podcast.
+     *
+     * New starts after the newest episode that the phone knows now. The feed's dates set that
+     * line and not the phone's clock, because an episode from yesterday that the server gets
+     * tomorrow is new here. A date in the future does not count for the line, or one wrong
+     * date in a feed would keep every later episode away.
+     */
+    suspend fun setDownloadsNewEpisodes(account: ActiveAccount, itemId: String, enabled: Boolean) {
+        val rule = if (enabled) {
+            val now = clock.nowMs()
+            val known = episodeDao.forItem(account.serverId, account.userId, itemId)
+            val sinceMs = known.map { it.publishedAtMs }.filter { it <= now }.maxOrNull() ?: now
+            NewEpisodeRule(sinceMs, known.filter { it.publishedAtMs > sinceMs }.mapTo(mutableSetOf()) { it.id })
+        } else {
+            null
+        }
+        downloadPrefs.setNewEpisodeRule(account.serverId, account.userId, itemId, rule)
+    }
+
+    private suspend fun enqueue(account: ActiveAccount, itemId: String, episodeId: String?, prepared: Prepared) {
         val episodeKey = episodeKeyOf(episodeId)
         val existing = downloadDao.get(account.serverId, account.userId, itemId, episodeKey)
 
@@ -380,15 +510,6 @@ class DownloadRepository @Inject constructor(
                 queuePosition = existing?.takeIf { it.isInQueue() }?.queuePosition ?: downloadDao.nextQueuePosition(),
             ),
         )
-        pumpLater()
-
-        // The picture, kept for as long as the audio is. Last, and unable to fail the
-        // download: a cover is how a book is recognised offline, but a book with no cover
-        // still plays, and an item whose server simply has no artwork is an ordinary state
-        // rather than an error. Doing it here rather than in the engine is deliberate — this
-        // is the one place that already holds the item id and knows a download was accepted.
-        runCatching { coverStore.fetch(itemId) }
-        DownloadQueued.QUEUED
     }
 
     /** The manifest and the facts of a row, after every refusal has been checked. */
@@ -412,6 +533,8 @@ class DownloadRepository @Inject constructor(
         dto: io.github.lightheaded.lugu.core.api.LibraryItemDto,
         itemId: String,
         episodeId: String?,
+        /** Bytes that a batch has promised to other downloads, and that are not on disk yet. */
+        reservedBytes: Long = 0,
     ): Prepared {
         val settings = downloadPrefs.current()
         val domain = dto.toDomain()
@@ -436,7 +559,7 @@ class DownloadRepository @Inject constructor(
         }
 
         val estimatedBytes = estimateBytes(manifest, domain.durationSec)
-        checkCap(estimatedBytes, settings.storageCapBytes)
+        checkCap(estimatedBytes + reservedBytes, settings.storageCapBytes)
 
         val durationSec = if (episodeId != null) {
             manifest.tracks.sumOf { it.durationSec }
@@ -962,6 +1085,7 @@ class DownloadRepository @Inject constructor(
     suspend fun removeAllFor(serverId: String, userId: String): Int {
         val rows = downloadDao.allForAccount(serverId, userId)
         rows.forEach { removeRow(it) }
+        downloadPrefs.clearNewEpisodeRules(serverId, userId)
         return rows.size
     }
 

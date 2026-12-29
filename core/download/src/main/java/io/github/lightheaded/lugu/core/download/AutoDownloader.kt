@@ -12,6 +12,9 @@ import io.github.lightheaded.lugu.core.sync.DownloadPrefs
 import io.github.lightheaded.lugu.core.sync.DownloadSettings
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What one pass of the rules did, so the caller can say so rather than guess. */
 data class AutoDownloadResult(val queued: Int, val refused: Int)
@@ -22,7 +25,8 @@ data class AutoDownloadResult(val queued: Int, val refused: Int)
  * Every rule here is off by default and each is separately switchable, because this is
  * the app spending someone's storage and data on a prediction. The prediction is only
  * ever about things already chosen: what is in the queue, the next volume of a series
- * being read, the newest episodes of a podcast being listened to. Nothing is ever
+ * being read, the newest episodes of a podcast being listened to, the new episodes of a
+ * podcast whose own switch is on. Nothing is ever
  * fetched because it looked interesting.
  *
  * The storage cap is not special-cased. A rule that hits it is refused exactly as a
@@ -49,8 +53,60 @@ class AutoDownloader @Inject constructor(
             if (settings.autoDownloadNextInSeries > 0) addAll(fromSeries(account, settings))
             if (settings.autoDownloadLatestEpisodes > 0) addAll(fromPodcasts(account, settings))
         }.distinct()
-        return fetch(account, wanted, queue.toSet())
+        val result = fetch(account, wanted, queue.toSet())
+        val new = fetchNewEpisodes(account)
+        return AutoDownloadResult(result.queued + new.queued, result.refused + new.refused)
     }
+
+    /** The new-episode rule alone, for the pass that follows a new episode in the mirror. */
+    suspend fun runNewEpisodeRule(account: ActiveAccount): AutoDownloadResult {
+        val result = fetchNewEpisodes(account)
+        // For the reason that runQueueRule gives.
+        runCatching { downloadRepository.pumpQueue() }
+        return result
+    }
+
+    /**
+     * Every new episode of each podcast whose own switch is on, oldest first.
+     *
+     * An episode is settled once it is in the queue, once it is finished, or if it can never
+     * be downloaded. One that does not fit under the storage cap stays open, so it comes when
+     * there is room. The lock is there because the periodic pass and the pass at once can meet.
+     */
+    private suspend fun fetchNewEpisodes(account: ActiveAccount): AutoDownloadResult = newEpisodesLock.withLock {
+        var queued = 0
+        var refused = 0
+        val rules = downloadPrefs.observeNewEpisodeRules(account.serverId, account.userId).first()
+        for ((itemId, rule) in rules) {
+            val fresh = episodeDao
+                .observeIdsPublishedAfter(account.serverId, account.userId, itemId, rule.sinceMs)
+                .first()
+                .filterNot { it in rule.settledIds }
+            if (fresh.isEmpty()) continue
+            val (done, wanted) = fresh.partition { hasRow(account, Target(itemId, it)) || isFinished(account, itemId, it) }
+            downloadPrefs.settleNewEpisodes(account.serverId, account.userId, itemId, done)
+            if (wanted.isEmpty()) continue
+            // One podcast that fails must not stop the others.
+            downloadRepository.downloadEpisodes(account, itemId, wanted)
+                .onSuccess { batch ->
+                    queued += batch.queued.size
+                    refused += batch.refused.size + batch.noRoom.size
+                    downloadPrefs.settleNewEpisodes(
+                        account.serverId,
+                        account.userId,
+                        itemId,
+                        batch.queued + batch.alreadyThere + batch.refused,
+                    )
+                }
+                .onFailure { refused += wanted.size }
+        }
+        AutoDownloadResult(queued, refused)
+    }
+
+    private val newEpisodesLock = Mutex()
+
+    private suspend fun isFinished(account: ActiveAccount, itemId: String, episodeId: String): Boolean =
+        progressDao.get(account.serverId, account.userId, itemId, episodeKeyOf(episodeId))?.isFinished == true
 
     /** The queue rule alone, for the pass that follows a change of the queue at once. */
     suspend fun runQueueRule(account: ActiveAccount): AutoDownloadResult {

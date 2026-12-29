@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -270,6 +272,15 @@ fun ItemDetailScreen(
                     GetNewEpisodesRow(
                         fetching = state.fetchingNewEpisodes,
                         onGetNewEpisodes = viewModel::getNewEpisodes,
+                    )
+                }
+                if (state.episodeCount > 0) {
+                    item { DownloadAllRow(offer = state.downloadAll, onDownloadAll = viewModel::downloadAll) }
+                }
+                item {
+                    DownloadNewEpisodesSwitch(
+                        enabled = state.downloadsNewEpisodes,
+                        onChange = viewModel::setDownloadsNewEpisodes,
                     )
                 }
             }
@@ -1210,6 +1221,97 @@ internal fun GetNewEpisodesRow(
         }
         Spacer(Modifier.size(8.dp))
         Text("Get new episodes")
+    }
+}
+
+/**
+ * Downloads the whole feed to the phone.
+ *
+ * It asks first, because one tap can mean hundreds of files, and the dialog says how many.
+ * With nothing left to fetch the button stays, disabled, and says why: a button that goes
+ * away would move the page under the finger.
+ */
+@Composable
+internal fun DownloadAllRow(
+    offer: DownloadAllOffer,
+    onDownloadAll: (DownloadAllOffer) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val nothingLeft = offer.episodeIds.isEmpty()
+    OutlinedButton(
+        onClick = { asking = true },
+        enabled = !nothingLeft,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Icon(if (nothingLeft) Icons.Default.DownloadDone else Icons.Default.Download, contentDescription = null)
+        Spacer(Modifier.size(8.dp))
+        Text(if (nothingLeft) "All episodes downloaded or queued" else "Download all episodes")
+    }
+    if (asking && !nothingLeft) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text("Download all episodes?") },
+            text = { Text(downloadAllQuestion(offer)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        asking = false
+                        onDownloadAll(offer)
+                    },
+                ) { Text("Download") }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+internal fun downloadAllQuestion(offer: DownloadAllOffer): String {
+    val count = offer.episodeIds.size
+    val episodes = if (count == 1) "1 episode is" else "$count episodes are"
+    val length = if (offer.durationSec > 0) " (${formatLengthCompact(offer.durationSec)})" else ""
+    return "$episodes not on this phone yet$length. They download in the order of the list, " +
+        "until the storage limit in Settings is reached."
+}
+
+/**
+ * The podcast's own switch for new episodes. The whole row is the switch.
+ *
+ * The words name the server, because lugu can only download what the server holds: a server
+ * that does not check the feed gives this switch nothing to do.
+ */
+@Composable
+internal fun DownloadNewEpisodesSwitch(
+    enabled: Boolean?,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = enabled == true,
+                enabled = enabled != null,
+                role = Role.Switch,
+                onValueChange = onChange,
+            )
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Download new episodes", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Each new episode downloads by itself on Wi-Fi, after your server gets it",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = enabled == true,
+            onCheckedChange = null,
+            modifier = Modifier.minimumInteractiveComponentSize(),
+        )
     }
 }
 

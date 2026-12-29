@@ -22,6 +22,7 @@ import io.github.lightheaded.lugu.core.sync.NewEpisode
 import io.github.lightheaded.lugu.core.sync.PodcastRefresher
 import io.github.lightheaded.lugu.core.sync.SyncRetry
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
 
 /**
  * The periodic pass that keeps ahead of the listener.
@@ -49,7 +50,7 @@ class AutoDownloadWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val settings = downloadPrefs.current()
-        val wantsEpisodes = settings.notifyNewEpisodes || settings.autoDownloadLatestEpisodes > 0
+        val wantsFollowed = settings.notifyNewEpisodes || settings.autoDownloadLatestEpisodes > 0
         if (!settings.hasAutoDownloadRule && !settings.notifyNewEpisodes) return Result.success()
 
         val account = authRepository.account() ?: return Result.success()
@@ -59,8 +60,9 @@ class AutoDownloadWorker @AssistedInject constructor(
         // wait for the next period. See SyncRetry.
         if (authRepository.lapsedAccount() != null) return Result.success()
 
-        if (wantsEpisodes) {
-            val new = runCatching { podcastRefresher.refreshFollowed(account) }
+        val chosen = downloadPrefs.observeNewEpisodeRules(account.serverId, account.userId).first().keys
+        if (wantsFollowed || chosen.isNotEmpty()) {
+            val new = runCatching { podcastRefresher.refresh(account, wantsFollowed, chosen) }
                 .getOrElse { return retryUnlessLapsed(it) }
             if (settings.notifyNewEpisodes) notifier.notify(account, new, descriptionsOf(account, new))
         }
@@ -118,6 +120,7 @@ object DownloadScheduler {
     private const val AUTO_DOWNLOAD_NOW_WORK = "lugu-auto-download-now"
     private const val QUEUE_WORK = "lugu-download-queue"
     private const val FETCH_QUEUED_WORK = "lugu-fetch-queued"
+    private const val FETCH_NEW_EPISODES_WORK = "lugu-fetch-new-episodes"
 
     /**
      * Runs the download queue when a network is there, also after a restart.
@@ -198,5 +201,18 @@ object DownloadScheduler {
             .build()
         WorkManager.getInstance(context)
             .enqueueUniqueWork(FETCH_QUEUED_WORK, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /**
+     * Downloads the new episodes that the mirror already holds, for the podcasts whose switch
+     * is on. The constraint and the policy are those of [fetchQueued], for the same reasons.
+     */
+    fun fetchNewEpisodes(context: Context) {
+        val request = OneTimeWorkRequestBuilder<NewEpisodeDownloadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork(FETCH_NEW_EPISODES_WORK, ExistingWorkPolicy.REPLACE, request)
     }
 }

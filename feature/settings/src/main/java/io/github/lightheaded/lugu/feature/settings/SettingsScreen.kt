@@ -952,7 +952,8 @@ internal fun settingEntries(
             ) {
                 ChoiceRow(
                     title = "Keep recent episodes ready",
-                    subtitle = "Only for podcasts you are listening to",
+                    subtitle = "Only for podcasts you are listening to. To get every new episode of " +
+                        "one podcast, use the switch on its page",
                     options = DownloadSettings.AUTO_DOWNLOAD_COUNT_CHOICES,
                     selected = downloads.autoDownloadLatestEpisodes,
                     format = { if (it == 0) "Off" else "$it" },
@@ -1220,7 +1221,7 @@ internal fun settingEntries(
                     // reports nothing — which is indistinguishable from a switch that
                     // does not work.
                     subtitle = "One quiet notification for the batch, for podcasts you are " +
-                        "listening to. The first check after switching this on only takes " +
+                        "listening to or that download new episodes. The first check after switching this on only takes " +
                         "stock — anything new arrives from the one after it.",
                     checked = downloads.notifyNewEpisodes,
                     onChange = viewModel::setNotifyNewEpisodes,

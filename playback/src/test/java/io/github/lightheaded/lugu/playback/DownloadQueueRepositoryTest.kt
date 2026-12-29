@@ -11,6 +11,7 @@ import io.github.lightheaded.lugu.core.api.AbsJson
 import io.github.lightheaded.lugu.core.api.AudioTrackDto
 import io.github.lightheaded.lugu.core.api.ConnectionRace
 import io.github.lightheaded.lugu.core.api.DeviceInfoDto
+import io.github.lightheaded.lugu.core.api.EpisodeDto
 import io.github.lightheaded.lugu.core.api.InMemoryTokenStore
 import io.github.lightheaded.lugu.core.api.LibraryItemDto
 import io.github.lightheaded.lugu.core.api.MediaDto
@@ -18,10 +19,12 @@ import io.github.lightheaded.lugu.core.api.MetadataDto
 import io.github.lightheaded.lugu.core.api.StaticServerUrlProvider
 import io.github.lightheaded.lugu.core.db.DownloadEntity
 import io.github.lightheaded.lugu.core.db.DownloadState
+import io.github.lightheaded.lugu.core.db.EpisodeEntity
 import io.github.lightheaded.lugu.core.db.LuguDatabase
 import io.github.lightheaded.lugu.core.db.QueueEntity
 import io.github.lightheaded.lugu.core.db.QueueSource
 import io.github.lightheaded.lugu.core.db.ServerEntity
+import io.github.lightheaded.lugu.core.download.AutoDownloader
 import io.github.lightheaded.lugu.core.download.CoverStore
 import io.github.lightheaded.lugu.core.download.DownloadCache
 import io.github.lightheaded.lugu.core.download.DownloadEngine
@@ -35,6 +38,7 @@ import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.Clock
 import io.github.lightheaded.lugu.core.sync.ConnectionPrefs
 import io.github.lightheaded.lugu.core.sync.DownloadPrefs
+import io.github.lightheaded.lugu.core.sync.DownloadSettings
 import io.github.lightheaded.lugu.core.sync.InMemoryAccountTokens
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
 import io.github.lightheaded.lugu.core.sync.SettledQueueKey
@@ -84,6 +88,8 @@ class DownloadQueueRepositoryTest {
 
     @Volatile private var online = false
 
+    @Volatile private var showRequests = 0
+
     private lateinit var db: LuguDatabase
     private lateinit var repository: DownloadRepository
     private lateinit var downloadPrefs: DownloadPrefs
@@ -103,7 +109,14 @@ class DownloadQueueRepositoryTest {
                     if (!online) {
                         throw UnknownHostException("Unable to resolve host \"abs.example\": No address associated with hostname")
                     }
-                    if (request.url.encodedPath.endsWith("/api/items/$ITEM")) {
+                    if (request.url.encodedPath.endsWith("/api/items/$SHOW")) {
+                        showRequests += 1
+                        respond(
+                            AbsJson.encodeToString(LibraryItemDto.serializer(), PODCAST),
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    } else if (request.url.encodedPath.endsWith("/api/items/$ITEM")) {
                         respond(
                             AbsJson.encodeToString(LibraryItemDto.serializer(), BOOK),
                             HttpStatusCode.OK,
@@ -137,6 +150,8 @@ class DownloadQueueRepositoryTest {
         // The store file can outlive a test, so each one starts from the same settings.
         downloadPrefs.setAutoDownloadQueue(false)
         downloadPrefs.updateSettledQueueKeys { emptySet() }
+        downloadPrefs.clearNewEpisodeRules(account.serverId, account.userId)
+        downloadPrefs.setStorageCapBytes(DownloadSettings.DEFAULT_CAP_BYTES)
         repository = DownloadRepository(
             context = context,
             client = client,
@@ -283,6 +298,135 @@ class DownloadQueueRepositoryTest {
         assertThat(downloadPrefs.settledQueueKeys()).isEmpty()
     }
 
+    @Test
+    fun `a whole podcast is one question to the server`() = runTest {
+        online = true
+
+        val batch = repository.downloadEpisodes(account, SHOW, listOf("ep_3", "ep_2", "ep_1")).getOrThrow()
+
+        assertThat(batch.queued).containsExactly("ep_3", "ep_2", "ep_1").inOrder()
+        assertThat(episodeRow("ep_1")!!.hasManifest).isTrue()
+        assertThat(episodeRow("ep_3")!!.queuePosition).isLessThan(episodeRow("ep_1")!!.queuePosition)
+        // The cover is another address, so this counts the item alone.
+        assertThat(showRequests).isEqualTo(1)
+    }
+
+    /** Each episode is 300 MB and the cap is 700 MB: the queue counts, although no byte is on disk. */
+    @Test
+    fun `a batch stops at the storage cap and says what it left out`() = runTest {
+        online = true
+        downloadPrefs.setStorageCapBytes(700L * 1024 * 1024)
+
+        val batch = repository.downloadEpisodes(account, SHOW, listOf("ep_1", "ep_2", "ep_3")).getOrThrow()
+
+        assertThat(batch.queued).containsExactly("ep_1", "ep_2").inOrder()
+        assertThat(batch.noRoom).containsExactly("ep_3")
+        assertThat(episodeRow("ep_3")).isNull()
+    }
+
+    @Test
+    fun `a batch with no network waits in the queue`() = runTest {
+        val batch = repository.downloadEpisodes(account, SHOW, listOf("ep_1", "ep_2")).getOrThrow()
+
+        assertThat(batch.outcome).isEqualTo(DownloadQueued.WAITING_FOR_NETWORK)
+        assertThat(episodeRow("ep_2")!!.state).isEqualTo(DownloadState.WAITING)
+    }
+
+    @Test
+    fun `the switch leaves the back catalogue alone and fetches what comes after it`() = runTest {
+        online = true
+        mirror("ep_1" to 100L)
+        repository.setDownloadsNewEpisodes(account, SHOW, enabled = true)
+
+        assertThat(downloader().run(account).queued).isEqualTo(0)
+
+        // The newer one first, as a server can finish them out of order.
+        mirror("ep_3" to 300L)
+        assertThat(downloader().run(account).queued).isEqualTo(1)
+        mirror("ep_2" to 200L)
+        assertThat(downloader().run(account).queued).isEqualTo(1)
+
+        assertThat(episodeRow("ep_1")).isNull()
+        assertThat(episodeRow("ep_2")).isNotNull()
+        assertThat(episodeRow("ep_3")).isNotNull()
+    }
+
+    @Test
+    fun `a new episode that the listener removed stays away`() = runTest {
+        online = true
+        mirror("ep_1" to 100L)
+        repository.setDownloadsNewEpisodes(account, SHOW, enabled = true)
+        mirror("ep_2" to 200L)
+        downloader().run(account)
+
+        repository.remove(account, SHOW, "ep_2")
+
+        assertThat(downloader().run(account).queued).isEqualTo(0)
+        assertThat(episodeRow("ep_2")).isNull()
+    }
+
+    @Test
+    fun `a new episode with no room comes when there is room`() = runTest {
+        online = true
+        mirror("ep_1" to 100L)
+        repository.setDownloadsNewEpisodes(account, SHOW, enabled = true)
+        mirror("ep_2" to 200L, "ep_3" to 300L)
+        downloadPrefs.setStorageCapBytes(512L * 1024 * 1024)
+
+        downloader().run(account)
+        assertThat(episodeRow("ep_2")).isNotNull()
+        assertThat(episodeRow("ep_3")).isNull()
+
+        downloadPrefs.setStorageCapBytes(DownloadSettings.DEFAULT_CAP_BYTES)
+        downloader().run(account)
+        assertThat(episodeRow("ep_3")).isNotNull()
+    }
+
+    @Test
+    fun `with the switch off again nothing more downloads`() = runTest {
+        online = true
+        mirror("ep_1" to 100L)
+        repository.setDownloadsNewEpisodes(account, SHOW, enabled = true)
+        assertThat(downloadPrefs.current().hasAutoDownloadRule).isTrue()
+        repository.setDownloadsNewEpisodes(account, SHOW, enabled = false)
+        mirror("ep_2" to 200L)
+
+        assertThat(downloader().run(account).queued).isEqualTo(0)
+        assertThat(downloadPrefs.current().hasAutoDownloadRule).isFalse()
+    }
+
+    private fun downloader() = AutoDownloader(
+        downloadRepository = repository,
+        downloadPrefs = downloadPrefs,
+        queueDao = db.queueDao(),
+        itemDao = db.libraryItemDao(),
+        episodeDao = db.episodeDao(),
+        progressDao = db.progressDao(),
+        downloadDao = db.downloadDao(),
+    )
+
+    private suspend fun mirror(vararg episodes: Pair<String, Long>) = db.episodeDao().upsertAll(
+        episodes.map { (id, publishedAtMs) ->
+            EpisodeEntity(
+                serverId = account.serverId,
+                userId = account.userId,
+                id = id,
+                libraryItemId = SHOW,
+                title = id,
+                subtitle = null,
+                description = null,
+                episodeNumber = null,
+                season = null,
+                publishedAtMs = publishedAtMs,
+                durationSec = 60.0,
+                position = 0,
+            )
+        },
+    )
+
+    private suspend fun episodeRow(id: String): DownloadEntity? =
+        db.downloadDao().get(account.serverId, account.userId, SHOW, id)
+
     private fun settledKey() = SettledQueueKey.of(account.serverId, account.userId, ITEM, "")
 
     private fun queued() = QueueEntity(
@@ -320,9 +464,32 @@ class DownloadQueueRepositoryTest {
     private companion object {
         const val BASE_URL = "https://abs.example"
         const val ITEM = "li_1"
+        const val SHOW = "li_show"
         const val TITLE = "Lighthouse Wakes"
         /** No size from the server, so 60 seconds at the assumed spoken-word rate of 8,000 bytes a second. */
         const val SIZE_BYTES = 480_000L
+
+        val PODCAST = LibraryItemDto(
+            id = SHOW,
+            mediaType = "podcast",
+            media = MediaDto(
+                metadata = MetadataDto(title = "Harbour Radio"),
+                episodes = listOf("ep_1", "ep_2", "ep_3").map { id ->
+                    EpisodeDto(
+                        id = id,
+                        libraryItemId = SHOW,
+                        title = id,
+                        size = 300L * 1024 * 1024,
+                        audioTrack = AudioTrackDto(
+                            index = 1,
+                            duration = 60.0,
+                            contentUrl = "/api/items/$SHOW/file/$id",
+                            mimeType = "audio/mpeg",
+                        ),
+                    )
+                },
+            ),
+        )
 
         val BOOK = LibraryItemDto(
             id = ITEM,

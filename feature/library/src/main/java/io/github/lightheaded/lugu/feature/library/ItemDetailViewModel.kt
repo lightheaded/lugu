@@ -10,6 +10,8 @@ import io.github.lightheaded.lugu.core.download.CoverStore
 import io.github.lightheaded.lugu.core.download.CoverVersion
 import io.github.lightheaded.lugu.core.download.CoverVersions
 import io.github.lightheaded.lugu.core.download.DownloadRepository
+import io.github.lightheaded.lugu.core.download.EpisodeBatch
+import io.github.lightheaded.lugu.core.download.formatBytes
 import io.github.lightheaded.lugu.core.download.DownloadStatus
 import io.github.lightheaded.lugu.core.model.EpisodeSort
 import io.github.lightheaded.lugu.core.model.ItemFacts
@@ -191,10 +193,20 @@ data class ItemDetailUiState(
      * tells the listener nothing that a busy button does not.
      */
     val fetchingNewEpisodes: Boolean = false,
+    /** What "Download all episodes" would fetch. See [DownloadAllOffer]. */
+    val downloadAll: DownloadAllOffer = DownloadAllOffer(),
+    /** Whether this podcast's new episodes download by themselves. Null until the store answers. */
+    val downloadsNewEpisodes: Boolean? = null,
     /** Whether "Refresh cover" waits for the server. The menu item is off meanwhile. */
     val refreshingCover: Boolean = false,
     val message: String? = null,
 )
+
+/**
+ * The episodes of the whole feed that are not on the phone and not in the queue, in the order
+ * that the page's sort gives. The search and the filter do not count: "all" means all.
+ */
+data class DownloadAllOffer(val episodeIds: List<String> = emptyList(), val durationSec: Double = 0.0)
 
 /** One collection, and whether this item is in it. */
 data class CollectionChoice(val id: String, val name: String, val contains: Boolean)
@@ -252,6 +264,7 @@ private data class ItemDetailExtras(
     val trimIsOwn: Boolean = false,
     val fetchingNewEpisodes: Boolean = false,
     val refreshingCover: Boolean = false,
+    val downloadsNewEpisodes: Boolean? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -409,14 +422,19 @@ class ItemDetailViewModel @Inject constructor(
             if (current == null) flowOf(ItemFacts.NONE) else libraryRepository.observeItemFacts(current, itemId)
         }
 
+    private val downloadsNewEpisodes: Flow<Boolean?> = account
+        .flatMapLatest { current ->
+            if (current == null) flowOf(null) else downloadRepository.observeDownloadsNewEpisodes(current, itemId)
+        }
+
     private val extras: Flow<ItemDetailExtras> = combine(
         collectionChoices,
         combine(seriesMemberships, itemFacts, ::Pair),
         playbackPrefs.observeTrimFor(itemId),
         trimIsOwn,
-        combine(fetchingNewEpisodes, refreshingCover) { fetching, refreshing -> fetching to refreshing },
-    ) { choices, (series, facts), trim, isOwn, (fetching, refreshing) ->
-        ItemDetailExtras(choices, series, facts, trim, isOwn, fetching, refreshing)
+        combine(fetchingNewEpisodes, refreshingCover, downloadsNewEpisodes, ::Triple),
+    ) { choices, (series, facts), trim, isOwn, (fetching, refreshing, downloadsNew) ->
+        ItemDetailExtras(choices, series, facts, trim, isOwn, fetching, refreshing, downloadsNew)
     }
 
     /**
@@ -457,6 +475,8 @@ class ItemDetailViewModel @Inject constructor(
             trimIsOwn = extra.trimIsOwn,
             fetchingNewEpisodes = extra.fetchingNewEpisodes,
             refreshingCover = extra.refreshingCover,
+            downloadAll = downloadAllOffer(base.episodes, chosen.sort),
+            downloadsNewEpisodes = extra.downloadsNewEpisodes,
             // From base.episodes — the whole feed, before the search box and the filter
             // chip narrow it to `visible` — so the target does not change depending on
             // what the listener happens to have typed or picked.
@@ -768,6 +788,30 @@ class ItemDetailViewModel @Inject constructor(
     }
 
     /**
+     * Downloads every episode in [offer], which is the one that the dialog showed.
+     *
+     * The repository carries the batch on after this page closes. The message says how many
+     * the storage limit left out, because "Downloading" alone would promise them all.
+     */
+    fun downloadAll(offer: DownloadAllOffer) {
+        if (offer.episodeIds.isEmpty()) return
+        viewModelScope.launch {
+            val current = authRepository.account() ?: return@launch
+            downloadRepository.downloadEpisodes(current, itemId, offer.episodeIds)
+                .onSuccess { message.value = downloadAllLine(it) }
+                .onFailure { message.value = actionFailureText(it, "Could not start the downloads") }
+        }
+    }
+
+    /** The podcast's own switch. It changes what happens next, and never what is here now. */
+    fun setDownloadsNewEpisodes(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = authRepository.account() ?: return@launch
+            downloadRepository.setDownloadsNewEpisodes(current, itemId, enabled)
+        }
+    }
+
+    /**
      * The batch form of [removeDownload], with the same way back: completed files are only
      * marked for deletion until the notice closes, and running ones are cancelled and
      * asked for again on undo.
@@ -981,6 +1025,34 @@ class ItemDetailViewModel @Inject constructor(
         }
         viewModelScope.launch { trimIsOwn.value = playbackPrefs.hasOwnTrim(itemId) }
     }
+}
+
+/** A failed download counts as not here, so the button is its retry as well. */
+internal fun downloadAllOffer(episodes: List<EpisodeRow>, sort: EpisodeSort): DownloadAllOffer {
+    val missing = episodes.filter { it.download == null || it.download.isFailed }
+    return DownloadAllOffer(
+        episodeIds = ListControls.sortEpisodes(missing, sort) { it.facts }.map { it.episode.id },
+        durationSec = missing.sumOf { it.episode.durationSec },
+    )
+}
+
+/** What the page says after "Download all episodes". */
+internal fun downloadAllLine(batch: EpisodeBatch): String {
+    fun count(n: Int) = if (n == 1) "1 episode" else "$n episodes"
+    val limit = "the ${formatBytes(batch.capBytes)} storage limit"
+    val refused = "${count(batch.refused.size)} cannot be downloaded."
+    if (batch.queued.isEmpty()) {
+        return when {
+            batch.noRoom.isNotEmpty() -> "No room under $limit. Change it in Settings → Downloads."
+            batch.refused.isNotEmpty() -> refused
+            else -> "All episodes are downloaded or in the queue."
+        }
+    }
+    return listOfNotNull(
+        queuedNote(batch.outcome) ?: "Downloading ${count(batch.queued.size)}.",
+        "${count(batch.noRoom.size)} left out by $limit.".takeIf { batch.noRoom.isNotEmpty() },
+        refused.takeIf { batch.refused.isNotEmpty() },
+    ).joinToString(" ")
 }
 
 /**
