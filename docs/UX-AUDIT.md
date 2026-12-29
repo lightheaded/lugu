@@ -546,6 +546,8 @@ Where: `ItemDetailScreen.kt` · `ChapterSheet.kt`
 
 **Partly done 22 October.** The show name in the top bar opens the show page: 6a09432 added the link, and bd45240 (`fix(feedback): a tap anywhere on the attach row flips the switch, and an episode links to its show`) connected it to the navigation. The cover beside the title is open.
 
+**Followed up 29 December.** The name in the bar looks like a plain title, so the maintainer did not find the link. An "All episodes" link now stands above the author. Not seen on a device.
+
 **Severity: low.**
 
 **Current.** Title, subline, buttons, notes — no cover, and from a notification cold-start there is no link to the show page to browse siblings.

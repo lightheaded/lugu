@@ -76,7 +76,7 @@ fun EpisodeScreen(
     onBack: () -> Unit,
     onPlay: (itemId: String, episodeId: String) -> Unit,
     modifier: Modifier = Modifier,
-    /** Opens the show's own page, from the show's name in the bar. */
+    /** Opens the show's own page, from its name in the bar or from "All episodes". */
     onOpenShow: (itemId: String) -> Unit = {},
     /** Opens the page of the show's author, by name. */
     onOpenAuthor: (name: String) -> Unit = {},
@@ -163,6 +163,7 @@ fun EpisodeScreen(
             onPlayNext = viewModel::playNext,
             onAddToQueue = viewModel::addToQueue,
             onSetFinished = viewModel::setFinished,
+            onOpenShow = onOpenShow,
             onOpenAuthor = onOpenAuthor,
             modifier = Modifier.fillMaxSize().padding(padding),
         )
@@ -176,7 +177,8 @@ fun EpisodeScreen(
  * underneath and is far too long for a bar; what a reader needs from the bar is which feed
  * this arrived in. The name is also the way to the show: a reader who came from a
  * notification has no show page under this one, and the name is where they look for it.
- * It looks the same as before, so the bar does not change, and TalkBack says what it does.
+ * It looks like a plain title, so it is the second way there: the page has an "All episodes"
+ * link that looks like one.
  *
  * [showItemId] comes from the route, so the link works before the episode loads and after
  * the feed has withdrawn it. With no id the name is plain text.
@@ -234,6 +236,7 @@ internal fun EpisodeDetail(
     onAddToQueue: () -> Unit,
     onSetFinished: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenShow: (itemId: String) -> Unit = {},
     onOpenAuthor: (name: String) -> Unit = {},
 ) {
     val subline = remember(episode) { episodeSubline(episode) }
@@ -265,7 +268,10 @@ internal fun EpisodeDetail(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    // The same link as on the show's page. The show itself is in the bar.
+                    // Named for where it leads, not for the show: the show's name is in the bar,
+                    // and many shows share their name with their author, on the next line.
+                    BrowseGroupLink(name = "All episodes", onClick = { onOpenShow(episode.libraryItemId) })
+                    // The same link as on the show's page.
                     state.showAuthor?.let { author ->
                         BrowseGroupLink(name = author, onClick = { onOpenAuthor(author) })
                     }

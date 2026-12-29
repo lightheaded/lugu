@@ -15,15 +15,26 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** The episode page leads to the page of the podcast's author, when the feed names one (issue #2). */
+/** The episode page leads to the podcast's episodes, and to its author when the feed names one (issue #2). */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel5)
-class EpisodeAuthorLinkTest {
+class EpisodePageLinkTest {
 
     @get:Rule
     val compose = createComposeRule()
 
     private val opened = mutableListOf<String>()
+    private val openedShows = mutableListOf<String>()
+
+    @Test
+    fun `a tap on All episodes opens the podcast, with or without an author`() {
+        show(author = null)
+
+        compose.onNodeWithText("All episodes").performClick()
+
+        assertThat(openedShows).containsExactly("li_show")
+        assertThat(opened).isEmpty()
+    }
 
     @Test
     fun `a tap on the author opens the author's page`() {
@@ -54,6 +65,7 @@ class EpisodeAuthorLinkTest {
                     onPlayNext = {},
                     onAddToQueue = {},
                     onSetFinished = {},
+                    onOpenShow = { openedShows += it },
                     onOpenAuthor = { opened += it },
                 )
             }
