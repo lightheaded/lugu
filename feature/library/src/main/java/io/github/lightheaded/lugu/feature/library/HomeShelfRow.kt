@@ -98,6 +98,7 @@ internal fun ShelfRowView(
                     onClick = { onOpenCard(card) },
                     title = card.title,
                     subtitle = card.secondary,
+                    length = card.length,
                     onPlayPause = if (card.hasPlayButton) ({ onPlayPauseCard(card) }) else null,
                     isPlaying = playingNow?.isLoaded(card) == true && playingNow.isPlaying,
                     narrator = if (showNarrator) card.narrator else null,

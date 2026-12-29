@@ -68,7 +68,6 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lightheaded.lugu.core.download.DownloadStatus
-import io.github.lightheaded.lugu.core.model.formatLengthCompact
 import io.github.lightheaded.lugu.core.sync.DownloadSettings
 import io.github.lightheaded.lugu.core.sync.QueueItem
 
@@ -419,19 +418,15 @@ internal fun QueueRowView(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val detail = buildString {
-                        item.author?.takeIf { it.isNotBlank() }?.let { append(it).append(" · ") }
+                    LengthLine(
+                        // "Suggested" leads, so a long author cannot cut it.
+                        text = listOfNotNull(
+                            "Suggested".takeIf { item.isSuggestion },
+                            item.author?.takeIf { it.isNotBlank() },
+                        ).joinToString(" · "),
                         // A queued entry the library no longer holds has no duration to
                         // print, and the dash says so without pretending it is a length.
-                        append(item.durationSec.takeIf { it > 0 }?.let(::formatLengthCompact) ?: "—")
-                        if (item.isSuggestion) append(" · suggested")
-                    }
-                    Text(
-                        detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        length = lengthLabel(item.durationSec) ?: "—",
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     // Only while the controls are away: otherwise the download control says it.

@@ -302,7 +302,7 @@ fun DownloadsScreen(
                     onRemove = { viewModel.remove(download) },
                     onRetry = { viewModel.retry(download) },
                     onExplain = { viewModel.explain(download) },
-                    credit = downloadCredit(download, state.narrators),
+                    narrator = downloadNarrator(download, state.narrators),
                     coverUrl = viewModel.coverUrl(download.libraryItemId),
                     // A deleted row slides out, and an undone one slides back, so the eye
                     // sees which row it was.
@@ -361,8 +361,8 @@ internal fun DownloadRowView(
     onRetry: () -> Unit,
     onExplain: () -> Unit,
     modifier: Modifier = Modifier,
-    /** The author and the narrator, on one line where they fit and on two where they do not. */
-    credit: String? = downloadCredit(download, emptyMap()),
+    /** On its own line under the author. See [downloadNarrator]. */
+    narrator: String? = null,
     coverUrl: String? = null,
 ) {
     val status = rowStatusOf(download)
@@ -414,12 +414,13 @@ internal fun DownloadRowView(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            credit?.let {
+            LengthLine(download.author, lengthLabel(download.durationSec))
+            narrator?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -592,7 +593,7 @@ private fun LazyListScope.queueSection(
             onRetry = { onRetry(download) },
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
-            credit = downloadCredit(download, state.narrators),
+            narrator = downloadNarrator(download, state.narrators),
             coverUrl = coverUrlFor(download.libraryItemId),
             selectionActive = state.selectionActive,
             isSelected = download.rowKey in state.selectedIds,
@@ -629,7 +630,7 @@ private fun LazyListScope.queueSection(
             onRetry = { onRetry(download) },
             onCancel = { onCancel(download) },
             onExplain = { onExplain(download) },
-            credit = downloadCredit(download, state.narrators),
+            narrator = downloadNarrator(download, state.narrators),
             coverUrl = coverUrlFor(download.libraryItemId),
             selectionActive = state.selectionActive,
             isSelected = download.rowKey in state.selectedIds,
@@ -734,8 +735,8 @@ internal fun DownloadQueueRowView(
     handle: (@Composable () -> Unit)? = null,
     moves: List<CustomAccessibilityAction> = emptyList(),
     isDragging: Boolean = false,
-    /** The author and the narrator, as on a downloaded row. */
-    credit: String? = downloadCredit(download, emptyMap()),
+    /** On its own line, as on a downloaded row. */
+    narrator: String? = null,
     coverUrl: String? = null,
     selectionActive: Boolean = false,
     isSelected: Boolean = false,
@@ -778,12 +779,13 @@ internal fun DownloadQueueRowView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                credit?.let {
+                LengthLine(download.author, lengthLabel(download.durationSec))
+                narrator?.let {
                     Text(
                         it,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

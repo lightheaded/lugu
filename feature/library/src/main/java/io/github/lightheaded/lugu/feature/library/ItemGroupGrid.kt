@@ -24,7 +24,6 @@ import io.github.lightheaded.lugu.core.model.ListFacts
 import io.github.lightheaded.lugu.core.model.ListFilter
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.Series
-import io.github.lightheaded.lugu.core.model.formatLengthCompact
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 
 /**
@@ -42,10 +41,10 @@ internal data class GroupRows(
 
 /**
  * What tells apart the books that have the same number in the series [name], by item id:
- * "3h 10m · Abridged". A book that shares its number with no other has no entry, and neither
+ * "Narrator unknown · Abridged". A book that shares its number with no other has no entry, and neither
  * has a book with no number.
  *
- * The narrator is on the card already. Only a missing one is said here, because beside another
+ * The length and the narrator are on the card already. Only a missing narrator is said here, because beside another
  * recording of the same book, silence about the narrator reads as a fault of the page.
  *
  * It takes all rows of the page, before the search and the filter, so that a book does not
@@ -59,7 +58,6 @@ internal fun sameBookHints(rows: List<LibraryRow>, name: String, abridged: Set<S
         .associate { row ->
             row.item.id to listOfNotNull(
                 "Narrator unknown".takeIf { narratorLine(row.item) == null },
-                row.item.durationSec.takeIf { it > 0 }?.let(::formatLengthCompact),
                 "Abridged".takeIf { row.item.id in abridged },
             ).joinToString(" · ")
         }

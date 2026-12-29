@@ -42,13 +42,11 @@ class NarratorLineTest {
     }
 
     @Test
-    fun `a download names the author and the narrator, and an episode the author only`() {
+    fun `a downloaded book names its narrator, and an episode does not`() {
         val narrators = mapOf("b1" to "Jefferson Vale")
 
-        assertThat(downloadCredit(download(), narrators)).isEqualTo("James T. R. Corven · Read by Jefferson Vale")
-        assertThat(downloadCredit(download(author = null), narrators)).isEqualTo("Read by Jefferson Vale")
-        assertThat(downloadCredit(download(), emptyMap())).isEqualTo("James T. R. Corven")
-        assertThat(downloadCredit(download(episodeId = "e1"), narrators)).isEqualTo("James T. R. Corven")
-        assertThat(downloadCredit(download(author = " "), emptyMap())).isNull()
+        assertThat(downloadNarrator(download(), narrators)).isEqualTo("Read by Jefferson Vale")
+        assertThat(downloadNarrator(download(), emptyMap())).isNull()
+        assertThat(downloadNarrator(download(episodeId = "e1"), narrators)).isNull()
     }
 }

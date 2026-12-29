@@ -1192,6 +1192,7 @@ private fun DownloadsQueuePreview() {
             bytesTotal = total,
             error = error,
             hasManifest = manifest,
+            durationSec = 41_400.0,
         )
     val mb = 1024L * 1024
     val handle: @Composable () -> Unit = {

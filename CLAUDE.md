@@ -160,6 +160,20 @@ The Downloads screen has two sections under one set of controls. The search and 
 act on both. The sort acts on the downloaded section only: the queue section keeps the
 order in which the downloads start, which the listener sets by hand, so it has no sort.
 
+## The length is always visible
+
+**Every row and card of a book or an episode shows its length, and nothing cuts it**
+(maintainer, 29 December 2026: "Make sure it's always visible and it's consistent across all
+views"). The queue put the author and the length in one string, so a long author pushed the
+length off the line. Downloads, Search and the cover cards did not show it.
+
+- The line is `LengthLine`: "Author · 1h 31m". The length is measured first, and the text
+  before it gets the ellipsis. Do not put a length into a string that can be cut.
+- The length comes from `lengthLabel`, so it has one format in all lists.
+- A podcast has no length. Only its episodes do.
+- The Continue card shows the time left in place of the length.
+- `LengthLineTest` measures it. Add each new kind of row.
+
 ## Selection is the same in every list
 
 **A long press picks, in every grid and list of books, podcasts or episodes** (issue #26,

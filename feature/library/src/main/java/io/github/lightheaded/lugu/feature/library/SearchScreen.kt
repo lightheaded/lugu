@@ -20,6 +20,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -50,7 +51,6 @@ import io.github.lightheaded.lugu.core.model.LibraryItem
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.sync.BrowseKind
 import io.github.lightheaded.lugu.core.sync.EpisodeHit
-import io.github.lightheaded.lugu.core.sync.SearchEverything
 import io.github.lightheaded.lugu.core.ui.CoverKind
 import java.util.Locale
 
@@ -136,7 +136,6 @@ internal fun SearchContent(
     val focusManager = LocalFocusManager.current
     // Opened sections close again when the words change, because they are new results.
     var opened by rememberSaveable(state.results.query) { mutableStateOf(emptyList<String>()) }
-    val needle = SearchEverything.needleOf(state.results.query)
 
     Column(modifier) {
         OutlinedTextField(
@@ -212,14 +211,18 @@ internal fun SearchContent(
             }
 
             section("items", itemSectionLabel(results.items), results.items, { it.id }) { item ->
-                ItemResultRow(item, itemSubline(item, needle), coverUrlFor(item.id)) { onOpenItem(item.id) }
+                ItemResultRow(item, coverUrlFor(item.id)) { onOpenItem(item.id) }
             }
             section("episodes", "Episodes", results.episodes, { it.episodeId }) { hit ->
                 ListItem(
                     leadingContent = { RowCover(coverUrlFor(hit.itemId), hit.itemId, CoverKind.PODCAST) },
                     headlineContent = { Text(hit.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
-                        Text(episodeHitSubline(hit), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        LengthLine(
+                            episodeHitSubline(hit),
+                            lengthLabel(hit.durationSec),
+                            style = LocalTextStyle.current,
+                        )
                     },
                     modifier = Modifier.clickable { onOpenEpisode(hit.itemId, hit.episodeId) },
                 )
@@ -255,14 +258,21 @@ private fun SectionHeader(label: String, count: Int) {
 }
 
 @Composable
-private fun ItemResultRow(item: LibraryItem, subline: String?, coverUrl: String?, onClick: () -> Unit) {
+private fun ItemResultRow(item: LibraryItem, coverUrl: String?, onClick: () -> Unit) {
     ListItem(
         leadingContent = {
             RowCover(coverUrl, item.id, item.coverKind)
         },
         headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         // Two lines, so that a long author does not cut the narrator off.
-        supportingContent = subline?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+        supportingContent = {
+            Column {
+                LengthLine(itemByline(item), item.lengthLabel, style = LocalTextStyle.current)
+                itemNarratorAndSeries(item)?.let {
+                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        },
         modifier = Modifier.clickable(onClick = onClick),
     )
 }
@@ -315,28 +325,22 @@ internal fun itemSectionLabel(items: List<LibraryItem>): String {
     }
 }
 
+/** The author, and "Podcast" before it for a podcast. The length goes on the same line. */
+internal fun itemByline(item: LibraryItem): String? = listOfNotNull(
+    "Podcast".takeIf { item.mediaType == MediaType.PODCAST },
+    item.authorName?.takeIf { it.isNotBlank() },
+).joinToString(" · ").ifEmpty { null }
+
 /**
- * The author, the narrator of a book, and the series.
+ * The line below: the narrator of a book, and the series.
  *
- * The narrator tells two recordings of one book apart. It comes first when it is what
- * matched, because the row is then on the list for that reason.
+ * The narrator tells two recordings of one book apart, and can be what the search matched.
+ * It leads the line, so that a long series does not cut it.
  */
-internal fun itemSubline(item: LibraryItem, needle: String): String? {
-    val narratorMatched = needle.isNotEmpty() &&
-        SearchEverything.contains(item.narratorName, needle) &&
-        !SearchEverything.contains(item.title, needle) &&
-        !SearchEverything.contains(item.authorName, needle)
-    // First when it is the match, because a long line is cut at its end, and the reason
-    // the book is on the list must not be the part that is cut.
-    val narrator = narratorLine(item)
-    return listOfNotNull(
-        narrator?.takeIf { narratorMatched },
-        "Podcast".takeIf { item.mediaType == MediaType.PODCAST },
-        item.authorName?.takeIf { it.isNotBlank() },
-        narrator?.takeIf { !narratorMatched },
-        item.seriesName?.takeIf { it.isNotBlank() },
-    ).joinToString(" · ").ifEmpty { null }
-}
+internal fun itemNarratorAndSeries(item: LibraryItem): String? = listOfNotNull(
+    narratorLine(item),
+    item.seriesName?.takeIf { it.isNotBlank() },
+).joinToString(" · ").ifEmpty { null }
 
 /** The podcast, then when the episode came out. */
 internal fun episodeHitSubline(hit: EpisodeHit, nowMs: Long = System.currentTimeMillis()): String =

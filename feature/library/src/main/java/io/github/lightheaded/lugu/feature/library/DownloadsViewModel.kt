@@ -133,14 +133,11 @@ internal fun seriesPlaceOf(
 ): DownloadSeriesPlace? = if (download.episodeId == null) places[download.libraryItemId] else null
 
 /**
- * The author and the narrator of one download, or null when neither is known. An episode has
- * the author only: a podcast's feed names no narrator.
+ * "Read by …" for one download, or null when nobody is known. An episode never has it: a
+ * podcast's feed names no narrator.
  */
-internal fun downloadCredit(download: DownloadStatus, narrators: Map<String, String>): String? =
-    listOfNotNull(
-        download.author?.takeIf { it.isNotBlank() },
-        narrators[download.libraryItemId]?.takeIf { download.episodeId == null }?.let(::readBy),
-    ).joinToString(" · ").ifEmpty { null }
+internal fun downloadNarrator(download: DownloadStatus, narrators: Map<String, String>): String? =
+    if (download.episodeId == null) readBy(narrators[download.libraryItemId]) else null
 
 /** Which of the three things a row draws, and with which words. */
 internal fun rowStatusOf(download: DownloadStatus): RowStatus = when {

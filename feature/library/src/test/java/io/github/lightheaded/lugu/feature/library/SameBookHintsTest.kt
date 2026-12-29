@@ -21,7 +21,7 @@ class SameBookHintsTest {
     )
 
     @Test
-    fun `two books with one number both get a hint, and the others get none`() {
+    fun `the abridged one of two books with one number gets a hint, and the others get none`() {
         val rows = listOf(
             row("full", "The Breakwater #1"),
             row("short", "The Breakwater #1", hours = 3.0),
@@ -29,7 +29,7 @@ class SameBookHintsTest {
         )
 
         assertThat(sameBookHints(rows, "The Breakwater", abridged = setOf("short", "second")))
-            .containsExactly("full", "9h 30m", "short", "3h 0m · Abridged")
+            .containsExactly("short", "Abridged")
     }
 
     @Test
@@ -37,7 +37,7 @@ class SameBookHintsTest {
         val rows = listOf(row("a", "The Breakwater #1"), row("b", "The Breakwater #1", narrator = " ", hours = 0.0))
 
         assertThat(sameBookHints(rows, "The Breakwater", emptySet()))
-            .containsExactly("a", "9h 30m", "b", "Narrator unknown")
+            .containsExactly("b", "Narrator unknown")
     }
 
     /** Two books with no number are two books nobody numbered, not two copies of one. */
@@ -55,7 +55,8 @@ class SameBookHintsTest {
             row("b", "The Breakwater #2, The Tidelands #3"),
         )
 
-        assertThat(sameBookHints(rows, "The Breakwater", emptySet())).isEmpty()
-        assertThat(sameBookHints(rows, "The Tidelands", emptySet())).hasSize(2)
+        val abridged = setOf("a", "b")
+        assertThat(sameBookHints(rows, "The Breakwater", abridged)).isEmpty()
+        assertThat(sameBookHints(rows, "The Tidelands", abridged)).hasSize(2)
     }
 }

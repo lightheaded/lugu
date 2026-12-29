@@ -552,7 +552,7 @@ internal fun EpisodeRowView(
     // "Finished" leads the line, in words: a full 2 dp bar alone is easy to miss and says
     // nothing to a screen reader. First, so a narrow row cuts the date before it.
     val subline = remember(row.episode, row.isFinished) {
-        listOfNotNull("Finished".takeIf { row.isFinished }, episodeSubline(row.episode).ifEmpty { null })
+        listOfNotNull("Finished".takeIf { row.isFinished }, episodeFacts(row.episode).ifEmpty { null })
             .joinToString(" · ")
     }
     val background = if (isSelected) {
@@ -595,12 +595,10 @@ internal fun EpisodeRowView(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            LengthLine(
                 subline,
+                lengthLabel(row.episode.durationSec),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (row.progressFraction > 0f) {
                 Spacer(Modifier.height(4.dp))
@@ -1460,9 +1458,18 @@ internal fun episodeSubline(
     nowMs: Long = System.currentTimeMillis(),
     zone: ZoneId = ZoneId.systemDefault(),
 ): String = listOfNotNull(
+    episodeFacts(episode, nowMs, zone).ifEmpty { null },
+    lengthLabel(episode.durationSec),
+).joinToString(" · ")
+
+/** The number and the date alone, for a row, where [LengthLine] draws the length itself. */
+internal fun episodeFacts(
+    episode: PodcastEpisode,
+    nowMs: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String = listOfNotNull(
     formatEpisodeNumber(episode.season, episode.episodeNumber),
     formatPublished(episode.publishedAtMs, nowMs, zone),
-    episode.durationSec.takeIf { it > 0 }?.let(::formatLengthCompact),
 ).joinToString(" · ")
 
 /**

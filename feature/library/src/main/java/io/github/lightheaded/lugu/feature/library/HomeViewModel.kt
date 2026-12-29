@@ -63,6 +63,9 @@ data class ShelfCard(
     /** Who reads the book. Null for an episode, whatever its podcast says. */
     val narrator: String? get() = if (episodeId == null) narratorLine(entry.item) else null
 
+    /** The length of what the card opens: the episode's own, or the book's. Null for a whole podcast. */
+    val length: String? get() = if (episodeId == null) entry.item.lengthLabel else lengthLabel(entry.playedDurationSec)
+
     val progressFraction: Float get() = progress?.progress?.toFloat()?.coerceIn(0f, 1f) ?: 0f
 
     /**

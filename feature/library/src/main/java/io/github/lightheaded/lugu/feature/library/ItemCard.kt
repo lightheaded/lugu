@@ -60,6 +60,9 @@ import io.github.lightheaded.lugu.core.ui.reservedSpace
  * [isPlaying] means that this card is what the player has loaded and that it runs, so the
  * button shows Pause. The caller decides that, because it needs the episode id too.
  *
+ * [length] shares the line of [subtitle] and is never cut (see [LengthLine]). It defaults to
+ * the length of a book. An episode card passes the length of the episode.
+ *
  * [narrator] is the last line, below the author and not beside it: two names on one line of a
  * 140 dp card always cut the second, and the second is what tells two recordings apart.
  * [reserveNarratorLine] keeps the space of that line on a card with no narrator. A grid or a
@@ -82,6 +85,7 @@ internal fun ItemCard(
     isSelected: Boolean = false,
     title: String = row.item.title,
     subtitle: String? = row.item.authorName,
+    length: String? = row.item.lengthLabel,
     onLongClick: (() -> Unit)? = null,
     onPlayPause: (() -> Unit)? = null,
     isPlaying: Boolean = false,
@@ -191,15 +195,7 @@ internal fun ItemCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        subtitle?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        LengthLine(subtitle, length)
         if (narrator != null || reserveNarratorLine) {
             Text(
                 narrator ?: " ",
