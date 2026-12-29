@@ -32,6 +32,23 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      # Robolectric downloads its Android files while the tests run, outside Gradle's cache.
+      # On 29 December 2026 that download failed three runs within an hour. The version is
+      # in the key because a new Robolectric brings new files. A pull request cannot change
+      # the copy that `main` reads: GitHub keeps the cache of a pull request to itself.
+      - name: Read the Robolectric version
+        id: robolectric
+        run: |
+          version=$(sed -n 's/^robolectric = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the Robolectric Android files
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-${{ steps.robolectric.outputs.version }}
+
       # Screenshot tests are ordinary JVM unit tests here — Roborazzi renders Compose
       # through Robolectric — so `build` already verifies every baseline against the
       # committed images. There is no separate task and no emulator involved; see
