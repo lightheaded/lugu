@@ -36,6 +36,8 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core:model"))
+
     // Compose is `api` rather than `implementation`: every type in this module's public
     // surface is a Compose type, so a consumer that cannot see Compose cannot call it.
     api(platform(libs.compose.bom))

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.lightheaded.lugu.core.model.StorageCapText
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -71,7 +72,7 @@ data class DownloadSettings(
 
         const val DEFAULT_CAP_BYTES = 8L * 1024 * 1024 * 1024
 
-        /** The choices in Settings and on the Downloads page. */
+        /** The ready choices in Settings and on the Downloads page. Both also take any other number. */
         val CAP_CHOICES_BYTES = listOf(
             2L * 1024 * 1024 * 1024,
             4L * 1024 * 1024 * 1024,
@@ -129,7 +130,7 @@ class DownloadPrefs @Inject constructor(
     }
 
     suspend fun setStorageCapBytes(bytes: Long) {
-        store.edit { it[STORAGE_CAP] = bytes.coerceAtLeast(MIN_CAP_BYTES) }
+        store.edit { it[STORAGE_CAP] = bytes.coerceAtLeast(StorageCapText.MIN_BYTES) }
     }
 
     suspend fun setAutoDeleteFinishedAfterDays(days: Int) {
@@ -240,7 +241,6 @@ class DownloadPrefs @Inject constructor(
 
     private companion object {
         val DEFAULTS = DownloadSettings()
-        const val MIN_CAP_BYTES = 512L * 1024 * 1024
         const val MAX_AUTO_DOWNLOAD = 10
 
         /** Each is the start of a key, and the account and the podcast's item id follow. */

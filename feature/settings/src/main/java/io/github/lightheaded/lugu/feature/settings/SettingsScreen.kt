@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +76,7 @@ import io.github.lightheaded.lugu.core.model.AutoPlayDevice
 import io.github.lightheaded.lugu.core.model.MediaType
 import io.github.lightheaded.lugu.core.model.PodcastTrim
 import io.github.lightheaded.lugu.core.model.SmartRewind
+import io.github.lightheaded.lugu.core.model.StorageCapText
 import io.github.lightheaded.lugu.core.model.WebClient
 import io.github.lightheaded.lugu.core.model.formatSpeed
 import io.github.lightheaded.lugu.core.sync.AudioSettings
@@ -88,7 +90,9 @@ import io.github.lightheaded.lugu.core.sync.SpeedSettings
 import io.github.lightheaded.lugu.core.sync.StartTab
 import io.github.lightheaded.lugu.core.sync.StreamSettings
 import io.github.lightheaded.lugu.core.sync.TransportButton
+import io.github.lightheaded.lugu.core.ui.OTHER_CAP_LABEL
 import io.github.lightheaded.lugu.core.ui.ReservedMessage
+import io.github.lightheaded.lugu.core.ui.StorageCapDialog
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -878,14 +882,7 @@ internal fun settingEntries(
                 title = "Storage cap",
                 keywords = "storage space limit size gb full disk offline",
             ) {
-                ChoiceRow(
-                    title = "Storage cap",
-                    subtitle = "Downloads stop before this; nothing is ever deleted to make room",
-                    options = DownloadSettings.CAP_CHOICES_BYTES,
-                    selected = downloads.storageCapBytes,
-                    format = { "${it / (1024 * 1024 * 1024)} GB" },
-                    onSelect = viewModel::setStorageCap,
-                )
+                StorageCapRow(downloads.storageCapBytes, onSetCap = { viewModel.setStorageCap(it) })
             },
         )
         add(
@@ -1473,6 +1470,9 @@ private fun <T> ChoiceRow(
     selected: T,
     format: (T) -> String,
     onSelect: (T) -> Unit,
+    /** A last chip that opens something, for a value that is not in [options]. */
+    otherLabel: String? = null,
+    onOther: () -> Unit = {},
 ) {
     Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
@@ -1499,8 +1499,32 @@ private fun <T> ChoiceRow(
                     modifier = Modifier.semantics { contentDescription = "$title, $label" },
                 )
             }
+            otherLabel?.let { label ->
+                AssistChip(
+                    onClick = onOther,
+                    label = { Text(label, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.semantics { contentDescription = "$title, $label" },
+                )
+            }
         }
     }
+}
+
+/** The ready caps, the listener's own number among them, and a chip to type any other. */
+@Composable
+internal fun StorageCapRow(capBytes: Long, onSetCap: (Long) -> Unit) {
+    var typing by rememberSaveable { mutableStateOf(false) }
+    ChoiceRow(
+        title = "Storage cap",
+        subtitle = "Downloads stop before this; nothing is ever deleted to make room",
+        options = StorageCapText.choices(DownloadSettings.CAP_CHOICES_BYTES, capBytes),
+        selected = capBytes,
+        format = StorageCapText::label,
+        onSelect = onSetCap,
+        otherLabel = OTHER_CAP_LABEL,
+        onOther = { typing = true },
+    )
+    if (typing) StorageCapDialog(capBytes, onSetCap, onDismiss = { typing = false })
 }
 
 /**
