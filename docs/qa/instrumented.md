@@ -65,7 +65,7 @@ so nothing can resolve, and assert against what the app draws. It is what lets a
 the library grid run on a bare CI emulator, and it is honest — a tile that shows a progress
 bar cannot have got it from a server that does not exist.
 
-Two things had to be learned for it to work through the *UI* rather than through a
+Three things had to be learned for it to work through the *UI* rather than through a
 `MediaBrowser`:
 
 - **A `server` row is not a signed-in account.** `isSignedIn` is `serverDao.active() != null
@@ -79,6 +79,12 @@ Two things had to be learned for it to work through the *UI* rather than through
   runs, so the screen composes against an empty database and has nothing to bring it back:
   its first sync goes to an address that cannot resolve. These use `createEmptyComposeRule`
   and `ActivityScenario.launch` after seeding.
+
+- **Take the compose rules from `androidx.compose.ui.test.junit4.v2`.** The older rules, one
+  package up, can recompose on a background thread when a flow emits there. Android then
+  refuses the layout request, and the activity crashes later, when it closes, with "Cannot
+  detach node that is already detached!". The `v2` rules queue all of that work for the test
+  clock, which runs on the main thread. See `docs/BACKLOG.md`.
 
 Anything these tests change on the device — the active account, the selected library, a sort
 preference — is put back afterwards, so running them on a phone signed in to a real server
