@@ -27,6 +27,7 @@ import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.core.sync.Realtime
 import io.github.lightheaded.lugu.core.sync.RealtimeSync
 import io.github.lightheaded.lugu.core.sync.SyncScheduler
+import io.github.lightheaded.lugu.core.sync.UpdateCheck
 import io.github.lightheaded.lugu.playback.CompanionDevices
 import io.github.lightheaded.lugu.playback.PlaybackConnection
 import io.github.lightheaded.lugu.playback.PlaybackStateHolder
@@ -64,6 +65,8 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
     @Inject lateinit var crashReporting: CrashReporting
 
     @Inject lateinit var crashReportingPrefs: CrashReportingPrefs
+
+    @Inject lateinit var updateCheck: UpdateCheck
 
     @Inject lateinit var realtime: Realtime
 
@@ -186,6 +189,8 @@ class LuguApplication : Application(), Configuration.Provider, SingletonImageLoa
                 // and does nothing at all under the other two, so this costs nothing to
                 // call unconditionally.
                 if (onScreen) playback.armLastPlayed()
+                // Off by default, and then this reads one flag and asks nobody anything.
+                if (onScreen) scope.launch { updateCheck.checkIfDue() }
             },
         )
 

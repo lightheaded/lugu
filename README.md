@@ -158,14 +158,22 @@ The local database is the source of truth; the server is a sync target.
 
 No analytics, ever. No advertising, no tracking, no usage statistics.
 
-**Crash reporting is opt-in and off by default.** Leave it off — the default — and the
-only host lugu talks to is the Audiobookshelf server you point it at; the reporting SDK
-is never initialised, so it cannot run, phone home, or watch anything.
+**Two things can contact another host, and both are off by default:** crash reporting and
+the check for new versions. Leave them off and the only host lugu talks to is the
+Audiobookshelf server you point it at.
 
-Turn it on in Settings → Diagnostics and a crash sends its stack trace, the app version
+**Crash reporting.** While it is off, the reporting SDK is never initialised, so it cannot
+run, phone home, or watch anything. Turn it on in Settings → Diagnostics and a crash sends its stack trace, the app version
 and the device model to a Sentry project hosted in the EU. It does not send your account,
 your server address, your library, or what you were listening to. Turning it back off
 stops it immediately, not at the next launch.
+
+**The check for new versions.** Turn it on in Settings → About, and lugu asks GitHub once a
+day, when you open the app, for the number of its latest release. GitHub sees your IP
+address, as it does when you open a page there. The request has no account, no server
+address, no installed version and no phone model in it. If there is a new version, Settings
+gets a dot and a link to the release page. lugu never downloads or installs anything by
+itself.
 
 There is one more thing under Diagnostics: **why playback stopped**, a record of starts,
 stops, errors and the app being killed. It is written to a file on the phone and nowhere

@@ -65,6 +65,8 @@ import io.github.lightheaded.lugu.feature.settings.DownloadSettingsList
 import io.github.lightheaded.lugu.feature.settings.LoginArgs
 import io.github.lightheaded.lugu.feature.settings.LoginScreen
 import io.github.lightheaded.lugu.feature.settings.SettingsScreen
+import io.github.lightheaded.lugu.core.sync.UpdateCheck
+import io.github.lightheaded.lugu.core.sync.UpdateState
 import io.github.lightheaded.lugu.playback.PlaybackConnection
 import io.github.lightheaded.lugu.ui.CrashPrompt
 import io.github.lightheaded.lugu.ui.FeedbackScreen
@@ -89,6 +91,8 @@ class MainActivity : ComponentActivity() {
      * honoured whether or not the player screen is ever composed.
      */
     @Inject lateinit var playback: PlaybackConnection
+
+    @Inject lateinit var updateCheck: UpdateCheck
 
     /**
      * The episode a notification asked for, waiting for the graph to exist.
@@ -128,6 +132,7 @@ class MainActivity : ComponentActivity() {
             LuguTheme {
                 LuguApp(
                     playback = playback,
+                    updates = updateCheck.state,
                     pendingEpisode = pendingEpisode,
                     onEpisodeHandled = { pendingEpisode.value = null },
                     pendingOpenPlayer = pendingOpenPlayer,
@@ -414,6 +419,7 @@ internal object Routes {
 @Composable
 private fun LuguApp(
     playback: PlaybackConnection,
+    updates: StateFlow<UpdateState>,
     pendingEpisode: StateFlow<EpisodeTarget?>,
     onEpisodeHandled: () -> Unit,
     pendingOpenPlayer: StateFlow<Boolean>,
@@ -644,7 +650,9 @@ private fun LuguApp(
 
             coverComposable(Routes.HOME) {
                 val playerViewModel: PlayerViewModel = hiltViewModel()
+                val update by updates.collectAsStateWithLifecycle()
                 HomeScreen(
+                    hasNewVersion = update.newVersion != null,
                     onOpenItem = { navController.navigateFromResumed(Routes.item(it)) },
                     onOpenEpisode = { itemId, episodeId ->
                         navController.navigateFromResumed(Routes.episode(itemId, episodeId))

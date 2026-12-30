@@ -1414,6 +1414,38 @@ internal fun settingEntries(
                 )
             },
         )
+        state.updates.newVersion?.let { version ->
+            add(
+                SettingEntry(
+                    id = "new-version",
+                    category = "About",
+                    title = "New version",
+                    keywords = "update upgrade release download apk github latest",
+                ) {
+                    LinkRow(
+                        title = "Version $version is out",
+                        subtitle = "Opens the download page on GitHub",
+                        onClick = { state.updates.releaseUrl?.let(openLink) },
+                    )
+                },
+            )
+        }
+        add(
+            SettingEntry(
+                id = "update-check",
+                category = "About",
+                title = "Look for new versions",
+                keywords = "update upgrade check release notify github latest automatic privacy",
+            ) {
+                SwitchRow(
+                    title = "Look for new versions",
+                    subtitle = "Off by default. When on, lugu asks GitHub once a day, and GitHub sees " +
+                        "your IP address. Nothing about you or your library is sent.",
+                    checked = state.updates.enabled,
+                    onChange = viewModel::setUpdateCheck,
+                )
+            },
+        )
         add(
             SettingEntry(
                 id = "licenses",

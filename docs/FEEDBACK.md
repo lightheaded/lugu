@@ -450,6 +450,7 @@ when nobody can see what the app was doing at the time.
 | **The queue did not say how big it is** | built 30 Dec: "Queue 3 · 1.2 GB left". The figure is what is left to fetch, and "about" if an item has no size from the server yet |
 | **"Waiting for the network or power" did not say which, and was cut on a Galaxy S25** | fixed 30 Dec: the queue, its rows and the notification name the one cause. The line over the queue wraps and is never cut, and `DownloadQueueRulesTest` measures the rows at 360 dp |
 | **No way to use mobile data one time** | built 30 Dec: "Download now" over the queue, which says the size first. It holds the items that are in the queue at the tap, so a later item waits for Wi-Fi again and no setting changes |
+| **Nothing said that a new version is out** | built 30 Dec: Settings → About → "Look for new versions", off by default. It asks GitHub once a day for the latest promoted release, puts a dot on Settings and a link to the release page under About |
 | **The download settings were in Settings only** | built 30 Dec: the gear on the Downloads screen opens all of them in a sheet, from the same list as Settings |
 
 **The cap refusal is the serious one.** A refusal on a nearly empty 8 GB allowance means

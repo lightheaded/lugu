@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -84,6 +86,8 @@ internal fun HomeTopBarActions(
     onOpenQueue: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** A dot on Settings, and no more: the words and the link are in Settings, under About. */
+    hasNewVersion: Boolean = false,
 ) {
     IconButton(onClick = onOpenSearch) {
         Icon(Icons.Default.Search, contentDescription = "Search")
@@ -95,7 +99,13 @@ internal fun HomeTopBarActions(
         Icon(Icons.Default.Download, contentDescription = "Downloads")
     }
     IconButton(onClick = onOpenSettings) {
-        Icon(Icons.Default.Settings, contentDescription = "Settings")
+        // The badge is drawn over the icon, so nothing in the bar moves when it appears.
+        BadgedBox(badge = { if (hasNewVersion) Badge() }) {
+            Icon(
+                Icons.Default.Settings,
+                contentDescription = if (hasNewVersion) "Settings, a new version is out" else "Settings",
+            )
+        }
     }
 }
 
@@ -149,6 +159,7 @@ fun HomeScreen(
      * the tab bar and the mini player instead of under them.
      */
     snackbarHost: @Composable () -> Unit = {},
+    hasNewVersion: Boolean = false,
 ) {
     // The Library tab's view model is resolved here as well as inside LibraryScreen, and is
     // the same instance: both resolve against the destination that hosts them. The shell
@@ -188,6 +199,7 @@ fun HomeScreen(
                         onOpenQueue = onOpenQueue,
                         onOpenDownloads = onOpenDownloads,
                         onOpenSettings = onOpenSettings,
+                        hasNewVersion = hasNewVersion,
                     )
                 },
             )

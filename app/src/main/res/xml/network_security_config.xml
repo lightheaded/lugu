@@ -19,7 +19,8 @@
     than buried in settings.
 
     What this does not weaken: the only hosts lugu contacts are the server the listener
-    configured and, when crash reporting is switched on, Sentry over https. There is no
+    configured and, only when the listener switches them on, Sentry for crash reports and
+    GitHub for the version check, both over https. There is no
     ad SDK, no analytics endpoint and no third-party host to be downgraded.
 
     Certificate trust is untouched: an https address is still verified against the system

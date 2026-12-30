@@ -10,6 +10,8 @@ import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.ConnectionPrefs
 import io.github.lightheaded.lugu.core.sync.CrashReportingPrefs
+import io.github.lightheaded.lugu.core.sync.UpdateCheck
+import io.github.lightheaded.lugu.core.sync.UpdateState
 import io.github.lightheaded.lugu.core.sync.CredentialKind
 import io.github.lightheaded.lugu.core.sync.credentialLossMessage
 import io.github.lightheaded.lugu.core.sync.CredentialLossReport
@@ -47,6 +49,7 @@ data class SettingsUiState(
     val downloads: DownloadSettings = DownloadSettings(),
     val account: ActiveAccount? = null,
     val crashReporting: Boolean = false,
+    val updates: UpdateState = UpdateState(),
     val queue: QueueSettings = QueueSettings(),
     val library: LibrarySettings = LibrarySettings(),
     val query: String = "",
@@ -99,6 +102,7 @@ class SettingsViewModel @Inject constructor(
     private val downloadPrefs: DownloadPrefs,
     private val authRepository: AuthRepository,
     private val crashReportingPrefs: CrashReportingPrefs,
+    private val updateCheck: UpdateCheck,
     private val queuePrefs: QueuePrefs,
     private val libraryPrefs: LibraryPrefs,
     private val companionDevices: CompanionDevices,
@@ -168,15 +172,16 @@ class SettingsViewModel @Inject constructor(
     val state: StateFlow<SettingsUiState> = combine(
         storedSettings,
         authRepository.observeAccount(),
-        crashReportingPrefs.enabled,
+        combine(crashReportingPrefs.enabled, updateCheck.state, ::Pair),
         query,
         notices,
-    ) { stored, account, crashReporting, text, noticed ->
+    ) { stored, account, (crashReporting, updates), text, noticed ->
         SettingsUiState(
             settings = stored.player,
             downloads = stored.downloads,
             account = account,
             crashReporting = crashReporting,
+            updates = updates,
             queue = stored.queue,
             library = stored.library,
             query = text,
@@ -369,6 +374,12 @@ class SettingsViewModel @Inject constructor(
      * nothing here — and nothing in this module — needs to know the reporter exists.
      */
     fun setCrashReporting(enabled: Boolean) = crashReportingPrefs.setEnabled(enabled)
+
+    /** On asks GitHub at once, so the switch shows what it does. */
+    fun setUpdateCheck(enabled: Boolean) {
+        updateCheck.setEnabled(enabled)
+        if (enabled) viewModelScope.launch { updateCheck.checkIfDue() }
+    }
 
     fun setContinueSeries(enabled: Boolean) = viewModelScope.launch { queuePrefs.setContinueSeries(enabled) }
 

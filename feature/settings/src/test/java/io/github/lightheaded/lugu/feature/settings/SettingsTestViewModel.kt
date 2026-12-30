@@ -17,6 +17,7 @@ import io.github.lightheaded.lugu.core.sync.LibraryPrefs
 import io.github.lightheaded.lugu.core.sync.PlaybackPrefs
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
 import io.github.lightheaded.lugu.core.sync.QueuePrefs
+import io.github.lightheaded.lugu.core.sync.UpdateCheck
 import io.github.lightheaded.lugu.core.sync.WallClock
 import io.github.lightheaded.lugu.playback.CompanionDevices
 import io.github.lightheaded.lugu.playback.PairedDevices
@@ -61,6 +62,7 @@ internal fun settingsViewModelForTest(context: Context, database: LuguDatabase):
         downloadPrefs = DownloadPrefs(context),
         authRepository = authRepository,
         crashReportingPrefs = CrashReportingPrefs(context),
+        updateCheck = UpdateCheck(context, WallClock()),
         queuePrefs = QueuePrefs(context),
         libraryPrefs = LibraryPrefs(context),
         // Both answer from the platform, which under Robolectric reports no companion
