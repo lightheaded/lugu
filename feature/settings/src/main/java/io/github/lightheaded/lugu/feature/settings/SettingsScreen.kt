@@ -51,6 +51,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -188,6 +189,33 @@ fun SettingsScreen(
                     entry.content()
                 }
             }
+        }
+    }
+}
+
+/**
+ * Every download setting, for the sheet on the Downloads screen.
+ *
+ * Taken from the same list as the settings screen, so a new download setting appears in
+ * both places. It draws a column and no lazy list, because the sheet scrolls.
+ */
+@Composable
+fun DownloadSettingsList(viewModel: SettingsViewModel = hiltViewModel()) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val entries = settingEntries(
+        state = state,
+        signOut = SignOutState(),
+        viewModel = viewModel,
+        onOpenLicenses = {},
+        onOpenPlaybackRecord = {},
+        onOpenStats = {},
+        onOpenAccounts = {},
+        onOpenFeedback = {},
+        onOpenConnection = {},
+    )
+    Column {
+        entries.filter { it.category == DOWNLOADS_CATEGORY }.forEach { entry ->
+            key(entry.id) { entry.content() }
         }
     }
 }
@@ -848,7 +876,7 @@ internal fun settingEntries(
         add(
             SettingEntry(
                 id = "download-wifi",
-                category = "Downloads",
+                category = DOWNLOADS_CATEGORY,
                 title = "Download on Wi-Fi only",
                 keywords = "wifi mobile data cellular metered offline allowance roaming",
             ) {
@@ -863,7 +891,7 @@ internal fun settingEntries(
         add(
             SettingEntry(
                 id = "download-charging",
-                category = "Downloads",
+                category = DOWNLOADS_CATEGORY,
                 title = "Only while charging",
                 keywords = "charging battery power plugged offline",
             ) {
@@ -878,7 +906,7 @@ internal fun settingEntries(
         add(
             SettingEntry(
                 id = "download-cap",
-                category = "Downloads",
+                category = DOWNLOADS_CATEGORY,
                 title = "Storage cap",
                 keywords = "storage space limit size gb full disk offline",
             ) {
@@ -888,7 +916,7 @@ internal fun settingEntries(
         add(
             SettingEntry(
                 id = "download-auto-delete",
-                category = "Downloads",
+                category = DOWNLOADS_CATEGORY,
                 title = "Delete books you have listened to",
                 keywords = "auto delete cleanup finished listened complete reclaim space tidy",
             ) {
@@ -909,7 +937,7 @@ internal fun settingEntries(
         add(
             SettingEntry(
                 id = "auto-download-queue",
-                category = "Downloads",
+                category = DOWNLOADS_CATEGORY,
                 title = DownloadSettings.AUTO_DOWNLOAD_QUEUE_TITLE,
                 keywords = "download what is queued downloading ahead auto download queue ahead offline " +
                     "automatic prefetch wifi unmetered up next",
@@ -925,7 +953,7 @@ internal fun settingEntries(
         add(
             SettingEntry(
                 id = "auto-download-series",
-                category = "Downloads",
+                category = DOWNLOADS_CATEGORY,
                 title = "Keep the next in a series ready",
                 keywords = "downloading ahead auto download series next book ahead offline automatic",
             ) {
@@ -942,7 +970,7 @@ internal fun settingEntries(
         add(
             SettingEntry(
                 id = "auto-download-episodes",
-                category = "Downloads",
+                category = DOWNLOADS_CATEGORY,
                 title = "Keep recent episodes ready",
                 keywords = "downloading ahead auto download podcast episodes latest ahead offline " +
                     "automatic",
@@ -1410,6 +1438,8 @@ internal fun settingEntries(
         )
     }
 }
+
+private const val DOWNLOADS_CATEGORY = "Downloads"
 
 @Composable
 private fun SectionHeader(title: String) {

@@ -10,6 +10,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLHandshakeException
+import io.github.lightheaded.lugu.core.sync.DownloadSettings
 import org.junit.Test
 
 /**
@@ -229,6 +230,36 @@ class DownloadQueueTest {
         assertThat(DownloadQueue.canPause(DownloadState.PAUSED)).isFalse()
         assertThat(DownloadQueue.canPause(DownloadState.FAILED)).isFalse()
         assertThat(DownloadQueue.canPause(DownloadState.COMPLETED)).isFalse()
+    }
+
+    // endregion
+
+    // region Download now
+
+    @Test
+    fun `download now lifts the rules for its own items only`() {
+        val settings = DownloadSettings(wifiOnly = true, requiresCharging = true)
+        val chosen = row("a", DownloadState.QUEUED)
+        val later = row("b", DownloadState.WAITING)
+        val once = setOf(DownloadOnce.key(chosen))
+
+        val lifted = DownloadOnce.effective(settings, listOf(chosen, later), once)
+        assertThat(lifted.wifiOnly).isFalse()
+        assertThat(lifted.requiresCharging).isFalse()
+
+        // Its turn comes, and it was not in the queue at the tap.
+        val next = listOf(later.copy(state = DownloadState.QUEUED))
+        assertThat(DownloadOnce.effective(settings, next, once)).isEqualTo(settings)
+    }
+
+    @Test
+    fun `one item with no permission keeps the rules for all that Media3 holds`() {
+        val settings = DownloadSettings()
+        val chosen = row("a", DownloadState.DOWNLOADING)
+        val other = row("b", DownloadState.QUEUED)
+        assertThat(DownloadOnce.effective(settings, listOf(chosen, other), setOf(DownloadOnce.key(chosen))))
+            .isEqualTo(settings)
+        assertThat(DownloadOnce.effective(settings, emptyList(), setOf(DownloadOnce.key(chosen)))).isEqualTo(settings)
     }
 
     // endregion

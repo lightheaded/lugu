@@ -191,6 +191,26 @@ class SettingsBehaviourTest {
         assertThat(SettingsIndex.filter(entries, "smart rewind").map { it.id }).contains("resume-rewind")
     }
 
+    /** The gear on the Downloads screen opens this list, and it must hold every one of them. */
+    @Test
+    fun `the downloads sheet draws every download setting and nothing else`() {
+        compose.setContent { MaterialTheme { DownloadSettingsList(viewModel) } }
+        awaitText("Wi-Fi only")
+
+        for (title in listOf(
+            "Wi-Fi only",
+            "Only while charging",
+            "Storage cap",
+            "Delete books you have listened to",
+            "Download queued items on Wi-Fi",
+            "Keep the next in a series ready",
+            "Keep recent episodes ready",
+        )) {
+            compose.onNodeWithText(title).assertExists()
+        }
+        compose.onNodeWithText("Default speed").assertDoesNotExist()
+    }
+
     /** Up next shows the same switch, so the title is shared. The old title still finds it. */
     @Test
     fun `the queue download switch is found by its new title and by its old one`() {

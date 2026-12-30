@@ -61,6 +61,7 @@ import io.github.lightheaded.lugu.feature.player.PlayerScreen
 import io.github.lightheaded.lugu.feature.player.PlayerViewModel
 import io.github.lightheaded.lugu.feature.settings.AccountsScreen
 import io.github.lightheaded.lugu.feature.settings.ConnectionScreen
+import io.github.lightheaded.lugu.feature.settings.DownloadSettingsList
 import io.github.lightheaded.lugu.feature.settings.LoginArgs
 import io.github.lightheaded.lugu.feature.settings.LoginScreen
 import io.github.lightheaded.lugu.feature.settings.SettingsScreen
@@ -680,6 +681,7 @@ private fun LuguApp(
                     onOpenEpisode = { itemId, episodeId ->
                         navController.navigateFromResumed(Routes.episode(itemId, episodeId))
                     },
+                    settings = { DownloadSettingsList() },
                 )
             }
 

@@ -1204,7 +1204,14 @@ private fun DownloadsQueuePreview() {
         )
     }
     Column {
-        SectionHeader("Queue", 4)
+        SectionHeader("Queue", 4, detail = "about 1.1 GB left")
+        QueueRulesRow(
+            rules = QueueRules("Waiting for Wi-Fi. You are on mobile data.", QueueRules.Action.DOWNLOAD_NOW),
+            size = QueueSize(1_100 * mb, isEstimate = true),
+            settings = DownloadSettings(),
+            onDownloadNow = {},
+            onUndo = {},
+        )
         DownloadQueueRowView(
             status("li_1", "Lighthouse Wakes", DownloadState.DOWNLOADING, 0.42f, 612 * mb),
             onOpen = {}, onPause = {}, onResume = {}, onRetry = {}, onCancel = {}, onExplain = {},

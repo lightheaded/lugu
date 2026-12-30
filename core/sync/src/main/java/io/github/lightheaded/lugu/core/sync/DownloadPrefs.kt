@@ -155,6 +155,17 @@ class DownloadPrefs @Inject constructor(
         store.edit { it[SETTLED_QUEUE_KEYS] = change(it[SETTLED_QUEUE_KEYS].orEmpty()) }
     }
 
+    /**
+     * The queued downloads that may pass the Wi-Fi and the charging rule one time, as
+     * [SettledQueueKey] names them. Not a part of [DownloadSettings], because it is about
+     * these items and not about the app. The rule is `DownloadOnce` in `:core:download`.
+     */
+    val onceKeys: Flow<Set<String>> = store.data.map { it[ONCE_KEYS].orEmpty() }.distinctUntilChanged()
+
+    suspend fun updateOnceKeys(change: (Set<String>) -> Set<String>) {
+        store.edit { it[ONCE_KEYS] = change(it[ONCE_KEYS].orEmpty()) }
+    }
+
     /** The podcasts of one account that download their new episodes, by item id. */
     fun observeNewEpisodeRules(serverId: String, userId: String): Flow<Map<String, NewEpisodeRule>> =
         store.data.map { prefs ->
@@ -253,6 +264,7 @@ class DownloadPrefs @Inject constructor(
         val AUTO_DELETE_DAYS = intPreferencesKey("auto_delete_finished_days")
         val AUTO_DOWNLOAD_QUEUE = booleanPreferencesKey("auto_download_queue")
         val SETTLED_QUEUE_KEYS = stringSetPreferencesKey("settled_queue_keys")
+        val ONCE_KEYS = stringSetPreferencesKey("download_once_keys")
         val AUTO_DOWNLOAD_SERIES = intPreferencesKey("auto_download_next_in_series")
         val AUTO_DOWNLOAD_EPISODES = intPreferencesKey("auto_download_latest_episodes")
         val NOTIFY_NEW_EPISODES = booleanPreferencesKey("notify_new_episodes")

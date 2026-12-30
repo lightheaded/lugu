@@ -36,8 +36,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -267,6 +270,48 @@ class DownloadRepository @Inject constructor(
     /** The download queue of [account]: what Media3 holds first, then what waits, in order. */
     fun observeQueue(account: ActiveAccount): Flow<List<DownloadStatus>> =
         downloadDao.observeQueue(account.serverId, account.userId).map { rows -> rows.map { it.toStatus() } }
+
+    /** What the network and power rules hold the downloads for now. */
+    val wait: StateFlow<DownloadWait> = engine.wait
+
+    /** True while an item in the queue of [account] may pass the rules. See [DownloadOnce]. */
+    fun observeDownloadsNow(account: ActiveAccount): Flow<Boolean> =
+        combine(downloadDao.observeQueue(account.serverId, account.userId), downloadPrefs.onceKeys) { rows, once ->
+            rows.any { it.state != DownloadState.FAILED && DownloadOnce.key(it) in once }
+        }.distinctUntilChanged()
+
+    /**
+     * Lets what is in the queue of [account] now download at once, on any network and
+     * without a charger. The settings stay as they are. See [DownloadOnce].
+     */
+    suspend fun downloadNow(account: ActiveAccount) {
+        val keys = downloadDao.queue()
+            .filter { it.serverId == account.serverId && it.userId == account.userId }
+            .mapTo(mutableSetOf()) { DownloadOnce.key(it) }
+        downloadPrefs.updateOnceKeys { it + keys }
+        engine.applyRules()
+        // The rules can change while no service runs, and the download needs its notification
+        // to go on after the app leaves the screen.
+        runCatching { DownloadService.start(context, LuguDownloadService::class.java) }
+        pumpLater()
+    }
+
+    /** Takes [downloadNow] back. The bytes that arrived stay, and the rest waits. */
+    suspend fun followRulesAgain(account: ActiveAccount) {
+        val prefix = SettledQueueKey.prefix(account.serverId, account.userId)
+        downloadPrefs.updateOnceKeys { keys -> keys.filterNotTo(mutableSetOf()) { it.startsWith(prefix) } }
+        engine.applyRules()
+    }
+
+    /**
+     * Forgets "Download now" for each item that left the queue. Without this, the same item
+     * downloaded again next month would use mobile data and not ask.
+     */
+    private suspend fun forgetSettledOnce() {
+        if (downloadPrefs.onceKeys.first().isEmpty()) return
+        val queued = downloadDao.queue().mapTo(mutableSetOf()) { DownloadOnce.key(it) }
+        downloadPrefs.updateOnceKeys { it intersect queued }
+    }
 
     fun observeForItem(account: ActiveAccount, itemId: String): Flow<List<DownloadStatus>> =
         downloadDao.observeForItem(account.serverId, account.userId, itemId)
@@ -644,6 +689,7 @@ class DownloadRepository @Inject constructor(
      * Safe to call at any time and from anywhere: it reads the whole queue each time.
      */
     suspend fun pumpQueue(): PumpResult = pumpLock.withLock {
+        forgetSettledOnce()
         var result: PumpResult? = null
         while (result == null) {
             val active = authRepository.account()
@@ -751,7 +797,9 @@ class DownloadRepository @Inject constructor(
             error = null,
         )
         val sent = runCatching {
-            engine.applyRequirements(settings.wifiOnly, settings.requiresCharging)
+            // Before the files go to Media3: the item before this one can have had "Download
+            // now", and this one must not use mobile data because of it.
+            engine.applyRules()
             manifest.tracks.forEach { track ->
                 // With no stop reason, which also clears the one that a pause or a cancel set,
                 // so that a file stopped part way continues from its bytes.

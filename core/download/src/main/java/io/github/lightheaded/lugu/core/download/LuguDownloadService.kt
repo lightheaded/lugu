@@ -61,7 +61,7 @@ class LuguDownloadService : DownloadService(
             ?.toInt()
 
         val text = when {
-            notMetRequirements != 0 -> "Waiting for Wi-Fi or power"
+            notMetRequirements != 0 -> DownloadWait.of(notMetRequirements).line ?: "Waiting"
             active.isEmpty() -> "Preparing…"
             active.size == 1 -> "Downloading 1 item"
             else -> "Downloading ${active.size} items"

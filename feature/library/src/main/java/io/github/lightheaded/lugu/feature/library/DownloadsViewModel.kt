@@ -7,6 +7,7 @@ import io.github.lightheaded.lugu.core.db.DownloadSeriesPlace
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.download.DownloadRepository
 import io.github.lightheaded.lugu.core.download.DownloadStatus
+import io.github.lightheaded.lugu.core.download.DownloadWait
 import io.github.lightheaded.lugu.core.download.formatBytes
 import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListControls
@@ -107,17 +108,22 @@ private val WHITE_SPACE = Regex("""\s+""")
  * downloaded list. Every other state names itself in words, because a bar at 0% looks the
  * same for "waits its turn", "waits for the network" and "paused".
  */
-internal fun queueStatusLine(download: DownloadStatus): String {
+internal fun queueStatusLine(download: DownloadStatus, wait: DownloadWait = DownloadWait()): String {
     val percent = (download.percent.coerceIn(0f, 1f) * 100).toInt()
     val ofSize = if (download.bytesTotal > 0) " of ${formatBytes(download.bytesTotal)}" else ""
     return when {
-        download.state == DownloadState.DOWNLOADING -> "Downloading · $percent%$ofSize"
+        // No word for the state: this is the one row whose bar moves, and with the word the
+        // size was cut off on a narrow phone.
+        download.state == DownloadState.DOWNLOADING ->
+            if (ofSize.isEmpty()) "Downloading · $percent%" else "$percent%$ofSize"
         // Media3 holds it and has not started. Its turn has come, so what it waits for is a
-        // requirement: the network, Wi-Fi if the settings ask for it, or power.
-        download.state == DownloadState.QUEUED -> "Waiting for the network or power"
-        download.isPaused -> if (percent > 0) "Paused · $percent%$ofSize" else "Paused"
-        download.waitsForNetwork -> "Queued · waits for the network"
-        percent > 0 -> "Queued · $percent%$ofSize"
+        // requirement, and the line names the one. With none, it is about to start.
+        download.state == DownloadState.QUEUED -> wait.line ?: "Starting"
+        // The next two share the row with a drag handle, so there is no room for the size as
+        // well. The header of the queue counts what is left.
+        download.isPaused -> if (percent > 0) "Paused · $percent%" else "Paused"
+        download.waitsForNetwork -> "Waiting for a network"
+        percent > 0 -> "Queued · $percent%"
         else -> if (ofSize.isEmpty()) "Queued" else "Queued · ${formatBytes(download.bytesTotal)}"
     }
 }
@@ -221,6 +227,10 @@ data class DownloadsUiState(
      */
     val progressByRow: Map<String, MediaProgress> = emptyMap(),
     val settings: DownloadSettings = DownloadSettings(),
+    /** What the network and power rules hold the queue for now. */
+    val wait: DownloadWait = DownloadWait(),
+    /** True while an item in the queue may pass those rules one time. */
+    val downloadsNow: Boolean = false,
     val query: String = "",
     val sort: ItemSort = ItemSort.ADDED,
     /** Each downloaded book's place in its series, by item id, for [ItemSort.SERIES]. */
@@ -321,7 +331,8 @@ class DownloadsViewModel @Inject constructor(
                     downloadRepository.observeBytesUsed(current),
                     downloadPrefs.settings,
                     progressRepository.observeAll(current),
-                ) { (downloads, queue, fromMirror), bytes, settings, progress ->
+                    combine(downloadRepository.wait, downloadRepository.observeDownloadsNow(current), ::Pair),
+                ) { (downloads, queue, fromMirror), bytes, settings, progress, (wait, downloadsNow) ->
                     val (series, narrators) = fromMirror
                     DownloadsUiState(
                         downloads = downloads,
@@ -330,6 +341,8 @@ class DownloadsViewModel @Inject constructor(
                         narrators = narrators,
                         bytesUsed = bytes,
                         settings = settings,
+                        wait = wait,
+                        downloadsNow = downloadsNow,
                         // Keyed like a row: a book's own progress, or one episode's.
                         progressByRow = progress.associateBy {
                             "${it.libraryItemId}#${it.episodeId.orEmpty()}"
@@ -386,6 +399,15 @@ class DownloadsViewModel @Inject constructor(
     /** The same setting as in Settings. A lower cap deletes nothing. */
     fun setStorageCap(bytes: Long) {
         viewModelScope.launch { downloadPrefs.setStorageCapBytes(bytes) }
+    }
+
+    /** Lets the queue pass the Wi-Fi and the charging rule one time. The settings stay. */
+    fun downloadNow() {
+        viewModelScope.launch { authRepository.account()?.let { downloadRepository.downloadNow(it) } }
+    }
+
+    fun followRulesAgain() {
+        viewModelScope.launch { authRepository.account()?.let { downloadRepository.followRulesAgain(it) } }
     }
 
     fun toggleSelection(key: String) {

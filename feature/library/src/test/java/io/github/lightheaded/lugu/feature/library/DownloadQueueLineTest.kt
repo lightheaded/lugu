@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import io.github.lightheaded.lugu.core.db.DownloadState
 import io.github.lightheaded.lugu.core.download.DownloadQueued
 import io.github.lightheaded.lugu.core.download.DownloadStatus
+import io.github.lightheaded.lugu.core.download.DownloadWait
 import org.junit.Test
 
 /**
@@ -36,13 +37,13 @@ class DownloadQueueLineTest {
     @Test
     fun `a running download says how far it got and of how much`() {
         assertThat(queueStatusLine(download(DownloadState.DOWNLOADING, 0.35f, 300L * 1024 * 1024)))
-            .isEqualTo("Downloading · 35% of 300 MB")
+            .isEqualTo("35% of 300 MB")
     }
 
     @Test
     fun `a row queued with no network says what it waits for`() {
         assertThat(queueStatusLine(download(DownloadState.WAITING, hasManifest = false)))
-            .isEqualTo("Queued · waits for the network")
+            .isEqualTo("Waiting for a network")
     }
 
     @Test
@@ -55,13 +56,19 @@ class DownloadQueueLineTest {
     @Test
     fun `a paused row says paused and keeps its progress`() {
         assertThat(queueStatusLine(download(DownloadState.PAUSED, 0.5f, 100L * 1024 * 1024)))
-            .isEqualTo("Paused · 50% of 100 MB")
+            .isEqualTo("Paused · 50%")
         assertThat(queueStatusLine(download(DownloadState.PAUSED))).isEqualTo("Paused")
     }
 
     @Test
-    fun `a row that Media3 holds and has not started names the requirements`() {
-        assertThat(queueStatusLine(download(DownloadState.QUEUED))).isEqualTo("Waiting for the network or power")
+    fun `a row that Media3 holds and has not started names the one thing it waits for`() {
+        val held = download(DownloadState.QUEUED)
+        assertThat(queueStatusLine(held, DownloadWait(wifi = true))).isEqualTo("Waiting for Wi-Fi")
+        assertThat(queueStatusLine(held, DownloadWait(charger = true))).isEqualTo("Waiting for a charger")
+        assertThat(queueStatusLine(held, DownloadWait(network = true))).isEqualTo("Waiting for a network")
+        assertThat(queueStatusLine(held, DownloadWait(wifi = true, charger = true)))
+            .isEqualTo("Waiting for Wi-Fi, charger")
+        assertThat(queueStatusLine(held)).isEqualTo("Starting")
     }
 
     @Test

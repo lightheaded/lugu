@@ -23,7 +23,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +53,14 @@ class DownloadEngine @Inject constructor(
 
     /** Serialises recomputation so two file events for one book cannot interleave. */
     private val refreshLock = Mutex()
+
+    /** Serialises [applyRules]. */
+    private val rulesLock = Mutex()
+
+    private val waitState = MutableStateFlow(DownloadWait())
+
+    /** What the network and power rules wait for now, whether or not something is queued. */
+    val wait: StateFlow<DownloadWait> = waitState
 
     /** Runs only while something is downloading; see [startTicking]. */
     private var tickerJob: Job? = null
@@ -84,22 +96,31 @@ class DownloadEngine @Inject constructor(
         // Requirements follow settings live, so turning Wi-Fi-only on mid-download pauses
         // what is running rather than waiting until the next download to take effect.
         scope.launch {
-            downloadPrefs.settings.collect { settings ->
+            combine(downloadPrefs.settings, downloadPrefs.onceKeys, ::Pair).collect {
                 // Only if something has already needed the manager: constructing it here
                 // would open the download database on every cold start, for everyone,
                 // including people who have never downloaded anything.
                 if (downloadManagerLazy.isInitialized()) {
-                    applyRequirements(settings.wifiOnly, settings.requiresCharging)
+                    applyRules()
                 }
             }
         }
     }
 
-    /** Applies the current network and power rules; safe to call whenever they change. */
-    fun applyRequirements(wifiOnly: Boolean, requiresCharging: Boolean) {
-        var flags = if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK
-        if (requiresCharging) flags = flags or Requirements.DEVICE_CHARGING
+    /**
+     * Applies the network and power rules to what Media3 holds now; safe to call at any time.
+     *
+     * Reads everything inside the lock, so that two callers cannot leave the older rules in
+     * place. See [DownloadOnce] for the items that may pass the rules one time.
+     */
+    suspend fun applyRules() = rulesLock.withLock {
+        val rules = DownloadOnce.effective(downloadPrefs.current(), downloadDao.queue(), downloadPrefs.onceKeys.first())
+        var flags = if (rules.wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK
+        if (rules.requiresCharging) flags = flags or Requirements.DEVICE_CHARGING
         downloadManager.requirements = Requirements(flags)
+        // The listener reports each later change. It says nothing if the rules are the ones
+        // that Media3 had already, so the first answer is read here.
+        waitState.value = DownloadWait.of(downloadManager.notMetRequirements)
     }
 
     /**
@@ -109,13 +130,20 @@ class DownloadEngine @Inject constructor(
      * process is dead, and without this the UI would still show it at 40% forever.
      */
     suspend fun reconcile() {
-        val settings = downloadPrefs.current()
-        applyRequirements(settings.wifiOnly, settings.requiresCharging)
+        applyRules()
         downloadDao.unfinished().forEach { refresh(it) }
         startTicking()
     }
 
     private inner class ProgressListener : DownloadManager.Listener {
+        override fun onRequirementsStateChanged(
+            downloadManager: DownloadManager,
+            requirements: Requirements,
+            notMetRequirements: Int,
+        ) {
+            waitState.value = DownloadWait.of(notMetRequirements)
+        }
+
         override fun onDownloadChanged(
             downloadManager: DownloadManager,
             download: Download,

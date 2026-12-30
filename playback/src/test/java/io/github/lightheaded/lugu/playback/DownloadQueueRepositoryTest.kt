@@ -51,6 +51,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import java.net.UnknownHostException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -150,6 +151,7 @@ class DownloadQueueRepositoryTest {
         // The store file can outlive a test, so each one starts from the same settings.
         downloadPrefs.setAutoDownloadQueue(false)
         downloadPrefs.updateSettledQueueKeys { emptySet() }
+        downloadPrefs.updateOnceKeys { emptySet() }
         downloadPrefs.clearNewEpisodeRules(account.serverId, account.userId)
         downloadPrefs.setStorageCapBytes(DownloadSettings.DEFAULT_CAP_BYTES)
         repository = DownloadRepository(
@@ -393,6 +395,34 @@ class DownloadQueueRepositoryTest {
 
         assertThat(downloader().run(account).queued).isEqualTo(0)
         assertThat(downloadPrefs.current().hasAutoDownloadRule).isFalse()
+    }
+
+    @Test
+    fun `download now holds what is queued, and leaves the settings and later items alone`() = runTest {
+        repository.download(account, ITEM, episodeId = null)
+        val before = downloadPrefs.current()
+
+        repository.downloadNow(account)
+        repository.downloadEpisodes(account, SHOW, listOf("ep_1"))
+
+        assertThat(downloadPrefs.onceKeys.first()).containsExactly(settledKey())
+        assertThat(downloadPrefs.current()).isEqualTo(before)
+        assertThat(repository.observeDownloadsNow(account).first()).isTrue()
+
+        repository.followRulesAgain(account)
+        assertThat(downloadPrefs.onceKeys.first()).isEmpty()
+    }
+
+    /** The same item, downloaded again later, must ask again before it uses mobile data. */
+    @Test
+    fun `download now is forgotten when the item leaves the queue`() = runTest {
+        repository.download(account, ITEM, episodeId = null)
+        repository.downloadNow(account)
+
+        db.downloadDao().upsert(completedRow())
+        repository.pumpQueue()
+
+        assertThat(downloadPrefs.onceKeys.first()).isEmpty()
     }
 
     private fun downloader() = AutoDownloader(

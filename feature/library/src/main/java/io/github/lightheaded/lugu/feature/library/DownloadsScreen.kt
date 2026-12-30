@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -30,12 +32,14 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -44,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -52,6 +57,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +78,7 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.lightheaded.lugu.core.download.DownloadStatus
+import io.github.lightheaded.lugu.core.download.DownloadWait
 import io.github.lightheaded.lugu.core.download.formatBytes
 import io.github.lightheaded.lugu.core.model.ItemSort
 import io.github.lightheaded.lugu.core.model.ListFilter
@@ -138,9 +145,30 @@ fun DownloadsScreen(
     onOpenItem: (String) -> Unit,
     onOpenEpisode: (itemId: String, episodeId: String) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Every download setting, drawn in a sheet from the top bar. The app hands it in, because
+     * the settings live in `:feature:settings` and one feature does not depend on another.
+     */
+    settings: @Composable () -> Unit = {},
     viewModel: DownloadsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    if (showSettings) {
+        ModalBottomSheet(
+            onDismissRequest = { showSettings = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                Text(
+                    "Download settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() },
+                )
+                settings()
+            }
+        }
+    }
 
     BackHandler(enabled = state.selectionActive) { viewModel.clearSelection() }
 
@@ -198,6 +226,11 @@ fun DownloadsScreen(
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Download settings")
                         }
                     },
                 )
@@ -264,6 +297,8 @@ fun DownloadsScreen(
                 onExplain = viewModel::explain,
                 onMove = viewModel::moveInQueue,
                 onToggle = { viewModel.toggleSelection(it.rowKey) },
+                onDownloadNow = viewModel::downloadNow,
+                onFollowRules = viewModel::followRulesAgain,
             )
 
             if (state.visibleQueue.isNotEmpty() || state.queue.isNotEmpty()) {
@@ -578,10 +613,24 @@ private fun LazyListScope.queueSection(
     onExplain: (DownloadStatus) -> Unit,
     onMove: (fromKey: String, toKey: String) -> Unit,
     onToggle: (DownloadStatus) -> Unit,
+    onDownloadNow: () -> Unit,
+    onFollowRules: () -> Unit,
 ) {
     if (state.visibleQueue.isEmpty()) return
+    // The whole queue, not the part that the search leaves: the rules act on all of it.
+    val size = queueSizeOf(state.queue)
     item(key = "queue-header") {
-        SectionHeader("Queue", state.queue.size, Modifier.animateItem())
+        SectionHeader("Queue", state.queue.size, Modifier.animateItem(), detail = size.label?.let { "$it left" })
+    }
+    item(key = "queue-rules") {
+        QueueRulesRow(
+            rules = queueRulesOf(state.queue, state.wait, state.settings, state.downloadsNow),
+            size = size,
+            settings = state.settings,
+            onDownloadNow = onDownloadNow,
+            onUndo = onFollowRules,
+            modifier = Modifier.animateItem(),
+        )
     }
     val running = state.visibleQueue.filter { !it.isMovable }
     items(running, key = ::queueKey) { download ->
@@ -598,6 +647,7 @@ private fun LazyListScope.queueSection(
             selectionActive = state.selectionActive,
             isSelected = download.rowKey in state.selectedIds,
             onToggle = { onToggle(download) },
+            wait = state.wait,
             modifier = Modifier.animateItem(),
         )
     }
@@ -635,6 +685,7 @@ private fun LazyListScope.queueSection(
             selectionActive = state.selectionActive,
             isSelected = download.rowKey in state.selectedIds,
             onToggle = { onToggle(download) },
+            wait = state.wait,
             handle = { QueueDragHandle(download, live, drag, onMove) },
             moves = moves,
             isDragging = isDragging,
@@ -685,9 +736,9 @@ private fun QueueDragHandle(
     )
 }
 
-/** A section title with its count: "Queue 3", "Downloaded 12". */
+/** A section title with its count, and a detail if it has one: "Queue 3 · 1.2 GB left". */
 @Composable
-internal fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier) {
+internal fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, detail: String? = null) {
     Row(
         modifier = modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -700,7 +751,7 @@ internal fun SectionHeader(title: String, count: Int, modifier: Modifier = Modif
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            "$count",
+            if (detail == null) "$count" else "$count · $detail",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -741,6 +792,8 @@ internal fun DownloadQueueRowView(
     selectionActive: Boolean = false,
     isSelected: Boolean = false,
     onToggle: () -> Unit = {},
+    /** What holds a row that Media3 has and has not started. */
+    wait: DownloadWait = DownloadWait(),
 ) {
     val failure = if (download.isFailed) failureOf(download.error) else null
     val explains = !selectionActive && failure?.hasMore == true
@@ -790,7 +843,7 @@ internal fun DownloadQueueRowView(
                     )
                 }
                 Text(
-                    failure?.line ?: queueStatusLine(download),
+                    failure?.line ?: queueStatusLine(download, wait),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
