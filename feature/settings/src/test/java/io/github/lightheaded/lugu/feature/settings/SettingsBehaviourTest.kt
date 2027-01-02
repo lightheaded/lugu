@@ -97,7 +97,7 @@ class SettingsBehaviourTest {
         show()
         for (query in listOf("connection", "proxy", "certificate", "header", "cloudflare")) {
             viewModel.onQueryChange(query)
-            compose.waitForIdle()
+            awaitText("Connection")
 
             compose.onNodeWithText("Connection").assertExists("No Connection link for \"$query\"")
             compose.onAllNodesWithText("Nothing matches", substring = true).assertCountEquals(0)
@@ -110,7 +110,7 @@ class SettingsBehaviourTest {
         show()
         for (query in listOf("new books", "audiobook notification", "book added", "notify")) {
             viewModel.onQueryChange(query)
-            compose.waitForIdle()
+            awaitText("Tell me about new books")
 
             compose.onNodeWithText("Tell me about new books").assertExists("No new-book switch for \"$query\"")
         }
