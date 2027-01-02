@@ -2881,12 +2881,9 @@ class LuguPlaybackService : MediaLibraryService() {
             val spoken = requested.requestMetadata.searchQuery
             if (pressed == null && spoken == null) {
                 // Already-resolved items (the app's own play path) pass through untouched.
-                // A podcast run ends when the phone starts something outside that podcast.
+                // A podcast run belongs to the car, so any start on the phone ends it.
                 // Written on the side, so that the start does not wait for the disk.
-                val startedItemId = MediaResolver.parseMediaId(requested.mediaId)?.first
-                scope.launch {
-                    if (startedItemId != queuePrefs.podcastRun()) queuePrefs.setPodcastRun(null)
-                }
+                scope.launch { queuePrefs.setPodcastRun(null) }
                 return@future MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
             }
 

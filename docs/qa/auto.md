@@ -186,7 +186,7 @@ a garage with no signal. This is the case that matters.
 - [ ] Playing something from it does not silently reorder the rest
 - [ ] Letting a book finish in the car starts the next queued item without a touch
 - [ ] **With something in Up next, an episode picked under Podcasts is followed by the next
-      episode of that podcast.** Up next is unchanged afterwards. `PodcastRunTest` covers the
+      newer episode of that podcast.** Up next is unchanged afterwards. `PodcastRunTest` covers the
       decision, and a car covers the press
 - [ ] In airplane mode, an episode that is not downloaded gives a message that says downloads
       still play, and what was loaded stays loaded

@@ -246,8 +246,8 @@ class BrowseTree @Inject constructor(
      *
      * A podcast has no audio of its own, and the server refuses to play one. Rows no longer
      * ask for that, but a car keeps ids across sessions, and it can still hold one from a
-     * version that did. The part-heard episode comes first. After it comes the first
-     * unfinished one in the podcast's own order, and then the first one of all.
+     * version that did. The part-heard episode comes first. After it comes the
+     * oldest unfinished one, because the car plays from older to newer, and then the oldest.
      */
     suspend fun startable(node: BrowseNode.Playable): BrowseNode.Playable? {
         if (node.episodeId != null) return node
@@ -260,11 +260,9 @@ class BrowseTree @Inject constructor(
         val partHeard = itemDao.observeInProgress(server, user).first()
             .firstOrNull { it.item.id == node.itemId && it.episodeId != null }
             ?.episodeId
-        val oldestFirst = queuePrefs.podcastOldestFirst(node.itemId)
-        fun List<EpisodeEntity>.firstInOrder() = if (oldestFirst) lastOrNull() else firstOrNull()
         val episodeId = partHeard
-            ?: episodeDao.latestUnfinished(server, user, node.itemId, Int.MAX_VALUE).firstInOrder()?.id
-            ?: episodeDao.forItem(server, user, node.itemId).firstInOrder()?.id
+            ?: episodeDao.latestUnfinished(server, user, node.itemId, Int.MAX_VALUE).lastOrNull()?.id
+            ?: episodeDao.forItem(server, user, node.itemId).lastOrNull()?.id
             ?: return null
         return node.copy(episodeId = episodeId)
     }

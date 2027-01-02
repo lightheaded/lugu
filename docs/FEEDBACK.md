@@ -1043,6 +1043,10 @@ Latest episodes or Downloaded is followed by that podcast. One picked from Up ne
 followed by the queue. The queue is not changed, and it goes on when the podcast has no
 unfinished episode left. This holds for starts from the car only.
 
+**From older to newer.** The maintainer's rule for the car: the next episode is a newer one,
+whatever the podcast's order setting says. The phone keeps the setting and its queue, and a
+start on the phone ends the car's run.
+
 ## Earlier findings
 
 - **Notification rewind reset the book to zero, unrecoverably.** Fixed: transport

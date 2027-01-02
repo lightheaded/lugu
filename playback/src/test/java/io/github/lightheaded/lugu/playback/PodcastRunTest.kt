@@ -172,8 +172,8 @@ class PodcastRunTest {
     fun `an episode picked from its podcast is followed by that podcast and the queue waits`() = runTest {
         queuePrefs.setPodcastRun(PODCAST)
 
-        assertThat(next("e4")).isEqualTo(PODCAST to "e3")
-        assertThat(next("e3")).isEqualTo(PODCAST to "e2")
+        assertThat(next("e1")).isEqualTo(PODCAST to "e2")
+        assertThat(next("e2")).isEqualTo(PODCAST to "e3")
         assertThat(queue.contains(account, BOOK, null)).isTrue()
     }
 
@@ -181,7 +181,7 @@ class PodcastRunTest {
     fun `the queue goes on when the podcast has nothing left`() = runTest {
         queuePrefs.setPodcastRun(PODCAST)
 
-        assertThat(next("e1")).isEqualTo(BOOK to null)
+        assertThat(next("e4")).isEqualTo(BOOK to null)
     }
 
     @Test
@@ -193,9 +193,17 @@ class PodcastRunTest {
     fun `with no signal the run goes on with the next episode on the phone`() = runTest {
         queuePrefs.setPodcastRun(PODCAST)
         reachable.removeAll(setOf("e2", "e3"))
-        db.downloadDao().upsert(download("e1"))
+        db.downloadDao().upsert(download("e4"))
 
-        assertThat(next("e4")).isEqualTo(PODCAST to "e1")
+        assertThat(next("e1")).isEqualTo(PODCAST to "e4")
+    }
+
+    /** The phone keeps the setting, which is newest first until somebody changes it. */
+    @Test
+    fun `outside a run the podcast's own order still decides`() = runTest {
+        queue.clear(account)
+
+        assertThat(next("e3")).isEqualTo(PODCAST to "e2")
     }
 
     /** A car leaves a queued item in the queue when it starts it. */
@@ -209,7 +217,7 @@ class PodcastRunTest {
     @Test
     fun `a podcast asked for by name starts an episode`() = runTest {
         val whole = BrowseNode.Playable(PODCAST, null)
-        assertThat(tree.startable(whole)?.episodeId).isEqualTo("e4")
+        assertThat(tree.startable(whole)?.episodeId).isEqualTo("e1")
 
         db.progressDao().upsert(partHeard("e2"))
         assertThat(tree.startable(whole)?.episodeId).isEqualTo("e2")

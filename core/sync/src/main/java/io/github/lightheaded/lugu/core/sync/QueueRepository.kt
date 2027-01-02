@@ -267,12 +267,12 @@ class QueueRepository @Inject constructor(
         val next = episodesAfter(account, podcastId, finishedEpisodeId).firstOrNull() ?: return null
         return NextUp.Suggested(
             resolve(account, podcastId, next.id, true),
-            reason = PodcastOrder.reasonFor(queuePrefs.podcastOldestFirst(podcastId)),
+            reason = PodcastOrder.reasonFor(runsForward(podcastId)),
         )
     }
 
     /**
-     * The unfinished episodes that follow one episode, in the podcast's own order.
+     * The unfinished episodes that follow one episode, the next one first.
      *
      * Unbounded on purpose: the episode to play next can be anywhere in the backlog, and a
      * window would quietly answer with the wrong one for anybody working through an archive.
@@ -282,8 +282,15 @@ class QueueRepository @Inject constructor(
     suspend fun episodesAfter(account: ActiveAccount, podcastId: String, episodeId: String): List<EpisodeEntity> {
         val finished = episodeDao.byId(account.serverId, account.userId, episodeId) ?: return emptyList()
         val candidates = episodeDao.latestUnfinished(account.serverId, account.userId, podcastId, Int.MAX_VALUE)
-        return PodcastOrder.episodesAfter(candidates, finished.publishedAtMs, queuePrefs.podcastOldestFirst(podcastId))
+        return PodcastOrder.episodesAfter(candidates, finished.publishedAtMs, runsForward(podcastId))
     }
+
+    /**
+     * Whether the next episode is a newer one. A podcast started in the car always runs from
+     * older to newer (maintainer, 1 January 2027). Everywhere else its own setting decides.
+     */
+    private suspend fun runsForward(podcastId: String): Boolean =
+        queuePrefs.podcastRun() == podcastId || queuePrefs.podcastOldestFirst(podcastId)
 
     /**
      * Puts a suggestion at the head of the queue so a "start it?" prompt has something
