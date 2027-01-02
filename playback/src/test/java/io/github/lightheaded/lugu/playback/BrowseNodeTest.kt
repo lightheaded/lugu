@@ -29,6 +29,7 @@ class BrowseNodeTest {
             BrowseNode.Library("lib_1"),
             BrowseNode.Playable("li_1", null),
             BrowseNode.Playable("li_pod", "ep_7"),
+            BrowseNode.Playable("li_pod", "ep_7", fromQueue = true),
         )
 
         nodes.forEach { assertThat(BrowseNode.parse(it.id)).isEqualTo(it) }

@@ -1020,6 +1020,29 @@ the history. A hold on the same item in that time continues the search, and the 
 runs from where the first hold started to where the last one ended. A search that ends
 near its start writes nothing, because the history ignores jumps under 45 s.
 
+## A podcast in the car, and the queue
+
+Reported 1 January 2027: in the car the queue gets in the way of a podcast, and the podcast
+could not be opened from the car's menu, which gave an error.
+
+| What | State |
+|---|---|
+| A podcast under Libraries and in search opens onto its episodes | built 1 Jan, not yet seen in a car |
+| A press that cannot start says why, and what was loaded stays loaded | built 1 Jan, not yet seen in a car |
+| An episode picked from its podcast is followed by that podcast, and the queue waits | built 1 Jan, not yet seen in a car |
+| With no signal, the next downloaded episode of the podcast plays | built 1 Jan |
+| A queued item started in the car does not play twice | built 1 Jan |
+
+**The error.** Libraries and search offered a podcast as a thing to play. It has no audio of
+its own, so the server refused, and lugu then gave the player an item with no address. An
+episode that is not downloaded failed the same way with no connection.
+
+**No second queue.** The queue is one person's reading list, and a second one is one more
+thing to manage. What was pressed says enough: an episode picked from its podcast, Continue,
+Latest episodes or Downloaded is followed by that podcast. One picked from Up next is
+followed by the queue. The queue is not changed, and it goes on when the podcast has no
+unfinished episode left. This holds for starts from the car only.
+
 ## Earlier findings
 
 - **Notification rewind reset the book to zero, unrecoverably.** Fixed: transport

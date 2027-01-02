@@ -62,6 +62,7 @@ by hand. What no browser client can see is what the car *draws*, so the rest sta
 - [ ] ✅ **Series** lists series, not books; opening one lists its books in reading order
       (`#2` before `#10`, which is the whole reason the sequence is stored separately)
 - [ ] ✅ A podcast opens onto its episodes, newest first
+- [ ] ✅ The same podcast opens, and does not play, under **Libraries** and in search
 - [ ] **A book started from the car plays at its remembered speed.** Set one to 1.5x on the
       phone, force-stop lugu, then start it from the car: a car hands back an id and nothing
       else, so the speed is applied where the session is rebuilt. At 1x, that is this path
@@ -184,6 +185,11 @@ a garage with no signal. This is the case that matters.
 - [ ] **Up next** lists what was queued on the phone, in that order
 - [ ] Playing something from it does not silently reorder the rest
 - [ ] Letting a book finish in the car starts the next queued item without a touch
+- [ ] **With something in Up next, an episode picked under Podcasts is followed by the next
+      episode of that podcast.** Up next is unchanged afterwards. `PodcastRunTest` covers the
+      decision, and a car covers the press
+- [ ] In airplane mode, an episode that is not downloaded gives a message that says downloads
+      still play, and what was loaded stays loaded
 - [ ] ✅ **With the queue empty, a finished book starts the next in its series.** This is a
       machine check now: `NextInSeriesTest` in `:app` walks a seeded volume to its last
       seconds, lets it end, and asserts that volume 2 begins — and, with "ask before a

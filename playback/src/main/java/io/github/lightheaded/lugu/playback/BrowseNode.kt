@@ -46,8 +46,17 @@ sealed interface BrowseNode {
 
     data class Library(val libraryId: String) : BrowseNode
 
-    /** A leaf: something to play. */
-    data class Playable(val itemId: String, val episodeId: String?) : BrowseNode
+    /**
+     * A leaf: something to play.
+     *
+     * [fromQueue] says that the row stood in Up next. An episode can be in the queue and in
+     * its podcast at once, and what follows it depends on which of the two was pressed.
+     */
+    data class Playable(
+        val itemId: String,
+        val episodeId: String?,
+        val fromQueue: Boolean = false,
+    ) : BrowseNode
 
     /** An id that did not come from us, or one we no longer serve. */
     data object Unknown : BrowseNode
@@ -66,7 +75,8 @@ sealed interface BrowseNode {
             is Series -> "$SERIES_PREFIX$title"
             is Podcast -> "$PODCAST_PREFIX$itemId"
             is Library -> "$LIBRARY_PREFIX$libraryId"
-            is Playable -> "$PLAY_PREFIX$itemId$PLAY_SEPARATOR${episodeKeyOf(episodeId)}"
+            is Playable -> (if (fromQueue) QUEUED_PREFIX else PLAY_PREFIX) +
+                "$itemId$PLAY_SEPARATOR${episodeKeyOf(episodeId)}"
             Unknown -> UNKNOWN
         }
 
@@ -94,6 +104,7 @@ sealed interface BrowseNode {
         private const val PODCAST_PREFIX = "lugu/podcast/"
         private const val LIBRARY_PREFIX = "lugu/library/"
         private const val PLAY_PREFIX = "lugu/play/"
+        private const val QUEUED_PREFIX = "lugu/queued/"
 
         /**
          * A vertical bar, not a slash: an episode id is opaque and a slash inside one
@@ -122,14 +133,15 @@ sealed interface BrowseNode {
             id.startsWith(LIBRARY_PREFIX) ->
                 id.removePrefix(LIBRARY_PREFIX).takeIf { it.isNotEmpty() }?.let(::Library) ?: Unknown
 
-            id.startsWith(PLAY_PREFIX) -> parsePlayable(id.removePrefix(PLAY_PREFIX))
+            id.startsWith(PLAY_PREFIX) -> parsePlayable(id.removePrefix(PLAY_PREFIX), fromQueue = false)
+            id.startsWith(QUEUED_PREFIX) -> parsePlayable(id.removePrefix(QUEUED_PREFIX), fromQueue = true)
             else -> Unknown
         }
 
-        private fun parsePlayable(rest: String): BrowseNode {
+        private fun parsePlayable(rest: String, fromQueue: Boolean): BrowseNode {
             val itemId = rest.substringBefore(PLAY_SEPARATOR)
             if (itemId.isEmpty() || !rest.contains(PLAY_SEPARATOR)) return Unknown
-            return Playable(itemId, rest.substringAfter(PLAY_SEPARATOR).takeIf { it.isNotEmpty() })
+            return Playable(itemId, rest.substringAfter(PLAY_SEPARATOR).takeIf { it.isNotEmpty() }, fromQueue)
         }
     }
 }

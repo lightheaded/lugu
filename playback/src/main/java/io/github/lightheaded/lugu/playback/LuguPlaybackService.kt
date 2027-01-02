@@ -73,6 +73,7 @@ import io.github.lightheaded.lugu.core.model.ProgressConflictResolver
 import io.github.lightheaded.lugu.core.model.ProgressResolution
 import io.github.lightheaded.lugu.core.sync.ProgressJump
 import io.github.lightheaded.lugu.core.sync.ProgressRepository
+import io.github.lightheaded.lugu.core.sync.QueuePrefs
 import io.github.lightheaded.lugu.core.sync.SessionLedgerRepository
 import io.github.lightheaded.lugu.core.sync.StreamSettings
 import io.github.lightheaded.lugu.core.sync.SyncScheduler
@@ -126,6 +127,7 @@ class LuguPlaybackService : MediaLibraryService() {
     @Inject lateinit var resumptionResolver: ResumptionResolver
 
     @Inject lateinit var continuationResolver: ContinuationResolver
+    @Inject lateinit var queuePrefs: QueuePrefs
 
     @Inject lateinit var playbackPrefs: PlaybackPrefs
 
@@ -2819,7 +2821,7 @@ class LuguPlaybackService : MediaLibraryService() {
             params: MediaLibraryService.LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             val children = withContext(Dispatchers.IO) { browseTree.children(parentId) }
-            LibraryResult.ofItemList(ImmutableList.copyOf(children), params)
+            LibraryResult.ofItemList(ImmutableList.copyOf(children.page(page, pageSize)), params)
         }
 
         override fun onGetItem(
@@ -2855,7 +2857,7 @@ class LuguPlaybackService : MediaLibraryService() {
             params: MediaLibraryService.LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             val results = withContext(Dispatchers.IO) { browseTree.search(query) }
-            LibraryResult.ofItemList(ImmutableList.copyOf(results), params)
+            LibraryResult.ofItemList(ImmutableList.copyOf(results.page(page, pageSize)), params)
         }
 
         /**
@@ -2875,19 +2877,43 @@ class LuguPlaybackService : MediaLibraryService() {
             val requested = mediaItems.firstOrNull()
                 ?: return@future MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
 
-            val target = BrowseNode.parse(requested.mediaId) as? BrowseNode.Playable
-                ?: withContext(Dispatchers.IO) {
-                    requested.requestMetadata.searchQuery?.let { spoken ->
-                        browseTree.search(spoken).firstOrNull()
-                            ?.let { BrowseNode.parse(it.mediaId) as? BrowseNode.Playable }
-                    }
-                }
+            val pressed = BrowseNode.parse(requested.mediaId) as? BrowseNode.Playable
+            val spoken = requested.requestMetadata.searchQuery
+            if (pressed == null && spoken == null) {
                 // Already-resolved items (the app's own play path) pass through untouched.
-                ?: return@future MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+                // A podcast run ends when the phone starts something outside that podcast.
+                // Written on the side, so that the start does not wait for the disk.
+                val startedItemId = MediaResolver.parseMediaId(requested.mediaId)?.first
+                scope.launch {
+                    if (startedItemId != queuePrefs.podcastRun()) queuePrefs.setPodcastRun(null)
+                }
+                return@future MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+            }
 
-            val resolved = withContext(Dispatchers.IO) {
-                resumptionResolver.resolve(target.itemId, target.episodeId)
-            } ?: return@future MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+            val target = withContext(Dispatchers.IO) {
+                if (pressed != null) browseTree.startable(pressed) else browseTree.searchToPlay(spoken.orEmpty())
+            }
+            val resolved = target?.let {
+                withContext(Dispatchers.IO) { resumptionResolver.resolve(it.itemId, it.episodeId) }
+            }
+            if (target == null || resolved == null) {
+                // The request has no address in it, and a player that is given an item with no
+                // address fails with an error that says nothing. So the request fails here,
+                // what was loaded stays loaded, and the car shows the reason.
+                diary.record(PlaybackEvent.ERROR, "could not start what ${controller.packageName} asked for")
+                mediaSession.sendError(
+                    controller,
+                    SessionError(
+                        SessionError.ERROR_IO,
+                        if (target == null) NOTHING_TO_PLAY_MESSAGE else CAR_START_FAILED_MESSAGE,
+                    ),
+                )
+                throw StartRefused()
+            }
+
+            // An episode that was picked from its podcast is followed by that podcast, and the
+            // queue waits. One that was picked from Up next is followed by the queue.
+            queuePrefs.setPodcastRun(target.itemId.takeIf { target.episodeId != null && !target.fromQueue })
 
             stateHolder.set(resolved.nowPlaying)
             applyRememberedSpeed(resolved.nowPlaying)
@@ -3156,6 +3182,10 @@ class LuguPlaybackService : MediaLibraryService() {
          */
         const val RESUMPTION = "playback resumption"
 
+        /** What the car shows when a press could not start anything. */
+        const val CAR_START_FAILED_MESSAGE = "Could not reach the server. Downloaded items still play."
+        const val NOTHING_TO_PLAY_MESSAGE = "Nothing found to play."
+
         /** The logcat tag for the service's own lines. */
         const val LOG_TAG = "LuguPlayback"
 
@@ -3210,6 +3240,21 @@ data class Resumption(
  */
 internal class ResumptionDeclined(outcome: ResumptionOutcome) :
     IllegalStateException("lugu declined the resumption: $outcome")
+
+/** Fails a start on purpose, so that Media3 leaves the player as it is. */
+private class StartRefused : IllegalStateException("lugu could not resolve the requested item")
+
+/**
+ * One page of a list. A browser that asks in pages and gets the whole list each time shows
+ * every row again on each page. Long arithmetic, because "everything" is asked for as
+ * `Int.MAX_VALUE`.
+ */
+internal fun <T> List<T>.page(page: Int, pageSize: Int): List<T> {
+    if (page < 0 || pageSize <= 0) return this
+    val from = (page.toLong() * pageSize).coerceAtMost(size.toLong())
+    val to = (from + pageSize).coerceAtMost(size.toLong())
+    return subList(from.toInt(), to.toInt())
+}
 
 /** Used by callers that already know which account they act for. */
 internal typealias AccountProvider = suspend () -> ActiveAccount?

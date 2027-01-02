@@ -307,11 +307,10 @@ class PlaybackConnection @Inject constructor(
      */
     fun playFromSearch(query: String) {
         scope.launch {
-            val match = withContext(Dispatchers.IO) { browseTree.search(query) }.firstOrNull() ?: run {
+            val target = withContext(Dispatchers.IO) { browseTree.searchToPlay(query) } ?: run {
                 _state.value = _state.value.copy(error = "Nothing found for \"$query\"")
                 return@launch
             }
-            val target = BrowseNode.parse(match.mediaId) as? BrowseNode.Playable ?: return@launch
             play(target.itemId, target.episodeId)
         }
     }

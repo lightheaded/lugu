@@ -252,6 +252,25 @@ class AutoBrowseTreeTest {
     }
 
     /**
+     * A podcast opens from every place that lists it, and is never itself a thing to play.
+     *
+     * Libraries and search offered it as playable, with no episode. The server refuses to
+     * play that, so a press in the car gave an error.
+     */
+    @Test
+    fun a_podcast_in_a_library_or_in_search_opens_onto_its_episodes() {
+        signInWithAFullLibrary()
+
+        val rows = childrenOf(BrowseNode.Library(PODCASTS_LIBRARY_ID).id) + searchFor("Breakwater")
+        assertThat(rows.map { it.mediaId })
+            .containsExactly(BrowseNode.Podcast(PODCAST_ID).id, BrowseNode.Podcast(PODCAST_ID).id)
+        rows.forEach { row ->
+            assertThat(row.mediaMetadata.isBrowsable).isTrue()
+            assertThat(row.mediaMetadata.isPlayable).isFalse()
+        }
+    }
+
+    /**
      * Continue offers a row per thing being listened to, each addressing itself.
      *
      * The podcast row carries its own episode id rather than the show's, which is what lets

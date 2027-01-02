@@ -137,7 +137,11 @@ class BrowseTree @Inject constructor(
                 .filter { library.isVisible(mediaTypeOf(it.mediaType)) }
                 .map { row ->
                     playable(
-                        node = BrowseNode.Playable(row.libraryItemId, row.episodeKey.ifEmpty { null }),
+                        node = BrowseNode.Playable(
+                            itemId = row.libraryItemId,
+                            episodeId = row.episodeKey.ifEmpty { null },
+                            fromQueue = true,
+                        ),
                         title = row.title.ifBlank { "Not in this library any more" },
                         subtitle = row.author,
                         coverUri = coverUri(row.libraryItemId),
@@ -195,7 +199,7 @@ class BrowseTree @Inject constructor(
 
             is BrowseNode.Library -> itemDao.byLibrary(server, user, node.libraryId)
                 .filter { library.isVisible(mediaTypeOf(it.mediaType)) }
-                .map { it.toMediaItem(account) }
+                .map { it.toRow(account) }
 
             // A leaf has no children, and an id we do not recognise gets an empty list
             // rather than an error — see [root] on why errors are the dangerous answer.
@@ -223,7 +227,46 @@ class BrowseTree @Inject constructor(
         // switched off.
         return rows
             .filter { library.isVisible(mediaTypeOf(it.mediaType)) }
-            .map { it.toMediaItem(account) }
+            .map { it.toRow(account) }
+    }
+
+    /**
+     * What a spoken request starts: the first match, and for a podcast an episode of it.
+     * Null when nothing matched.
+     */
+    suspend fun searchToPlay(query: String): BrowseNode.Playable? =
+        when (val node = search(query).firstOrNull()?.let { BrowseNode.parse(it.mediaId) }) {
+            is BrowseNode.Playable -> startable(node)
+            is BrowseNode.Podcast -> startable(BrowseNode.Playable(node.itemId, null))
+            else -> null
+        }
+
+    /**
+     * Turns a request for a whole podcast into a request for one of its episodes.
+     *
+     * A podcast has no audio of its own, and the server refuses to play one. Rows no longer
+     * ask for that, but a car keeps ids across sessions, and it can still hold one from a
+     * version that did. The part-heard episode comes first. After it comes the first
+     * unfinished one in the podcast's own order, and then the first one of all.
+     */
+    suspend fun startable(node: BrowseNode.Playable): BrowseNode.Playable? {
+        if (node.episodeId != null) return node
+        val account = authRepository.account() ?: return null
+        val server = account.serverId
+        val user = account.userId
+        val item = itemDao.byId(server, user, node.itemId) ?: return node
+        if (mediaTypeOf(item.mediaType) != MediaType.PODCAST) return node
+
+        val partHeard = itemDao.observeInProgress(server, user).first()
+            .firstOrNull { it.item.id == node.itemId && it.episodeId != null }
+            ?.episodeId
+        val oldestFirst = queuePrefs.podcastOldestFirst(node.itemId)
+        fun List<EpisodeEntity>.firstInOrder() = if (oldestFirst) lastOrNull() else firstOrNull()
+        val episodeId = partHeard
+            ?: episodeDao.latestUnfinished(server, user, node.itemId, Int.MAX_VALUE).firstInOrder()?.id
+            ?: episodeDao.forItem(server, user, node.itemId).firstInOrder()?.id
+            ?: return null
+        return node.copy(episodeId = episodeId)
     }
 
     /** One node by id, for a controller that asks about a node rather than browsing to it. */
@@ -316,6 +359,19 @@ class BrowseTree @Inject constructor(
      */
     private fun mediaTypeOf(stored: String): MediaType = MediaType.fromWire(stored)
 
+    /**
+     * A book plays, and a podcast opens onto its episodes.
+     *
+     * A podcast used to be a playable row here and in search. Pressing it asked the server to
+     * play a podcast with no episode, which it refuses, so the car showed an error.
+     */
+    private fun LibraryItemEntity.toRow(account: ActiveAccount): MediaItem =
+        if (mediaTypeOf(mediaType) == MediaType.PODCAST) {
+            browsable(BrowseNode.Podcast(id), title, coverUri(id))
+        } else {
+            toMediaItem(account)
+        }
+
     private fun LibraryItemEntity.toMediaItem(account: ActiveAccount): MediaItem = playable(
         node = BrowseNode.Playable(id, null),
         title = title,
@@ -326,7 +382,9 @@ class BrowseTree @Inject constructor(
     private fun EpisodeEntity.toMediaItem(itemId: String, account: ActiveAccount): MediaItem = playable(
         node = BrowseNode.Playable(itemId, id),
         title = title,
-        subtitle = subtitle,
+        // Some feeds put the whole show notes here. Media3 cuts a list at 256 KB, so long
+        // subtitles would push the end of a long podcast out of the car.
+        subtitle = subtitle?.take(SUBTITLE_MAX_CHARS),
         coverUri = coverUri(itemId),
     )
 
@@ -393,6 +451,9 @@ class BrowseTree @Inject constructor(
         const val PODCAST_MEDIA_TYPE = "PODCAST"
 
         const val SEARCH_LIMIT = 50
+
+        /** More than one line of a car's list can show. */
+        const val SUBTITLE_MAX_CHARS = 120
 
         /**
          * How far back into one podcast the latest-episodes node reaches.

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -103,6 +104,18 @@ class QueuePrefs @Inject constructor(
         }
     }
 
+    /**
+     * The podcast that the car is playing through, which goes before the queue.
+     *
+     * Stored rather than held in memory: a stop for lunch is long enough for Android to
+     * reclaim the process, and the drive goes on with the same podcast afterwards.
+     */
+    suspend fun podcastRun(): String? = store.data.first()[PODCAST_RUN]
+
+    suspend fun setPodcastRun(itemId: String?) {
+        store.edit { prefs -> if (itemId == null) prefs.remove(PODCAST_RUN) else prefs[PODCAST_RUN] = itemId }
+    }
+
     private fun Preferences.toSettings() = QueueSettings(
         continueSeries = this[CONTINUE_SERIES] ?: DEFAULTS.continueSeries,
         continuePodcast = this[CONTINUE_PODCAST] ?: DEFAULTS.continuePodcast,
@@ -119,5 +132,6 @@ class QueuePrefs @Inject constructor(
         val CONTINUE_PODCAST = booleanPreferencesKey("continue_podcast")
         val ASK_FIRST = booleanPreferencesKey("ask_before_suggestion")
         val PODCAST_OLDEST_FIRST = booleanPreferencesKey("podcast_oldest_first")
+        val PODCAST_RUN = stringPreferencesKey("podcast_run")
     }
 }

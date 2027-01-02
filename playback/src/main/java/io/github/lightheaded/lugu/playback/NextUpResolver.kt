@@ -1,7 +1,10 @@
 package io.github.lightheaded.lugu.playback
 
+import io.github.lightheaded.lugu.core.download.DownloadRepository
+import io.github.lightheaded.lugu.core.sync.ActiveAccount
 import io.github.lightheaded.lugu.core.sync.AuthRepository
 import io.github.lightheaded.lugu.core.sync.NextUp
+import io.github.lightheaded.lugu.core.sync.QueueItem
 import io.github.lightheaded.lugu.core.sync.QueuePrefs
 import io.github.lightheaded.lugu.core.sync.QueueRepository
 import javax.inject.Inject
@@ -35,6 +38,7 @@ class DefaultContinuationResolver @Inject constructor(
     private val queueRepository: QueueRepository,
     private val queuePrefs: QueuePrefs,
     private val resumptionResolver: ResumptionResolver,
+    private val downloadRepository: DownloadRepository,
     private val stateHolder: PlaybackStateHolder,
 ) : ContinuationResolver {
 
@@ -42,12 +46,20 @@ class DefaultContinuationResolver @Inject constructor(
         val account = authRepository.account() ?: return null
         val next = queueRepository.next(account, finishedItemId, finishedEpisodeId) ?: return null
 
-        val (item, reason, isSuggestion) = when (next) {
+        val (planned, reason, isSuggestion) = when (next) {
             is NextUp.Queued -> Triple(next.item, null, false)
             is NextUp.Suggested -> Triple(next.item, next.reason, true)
         }
 
-        val resumption = resumptionResolver.resolve(item.libraryItemId, item.episodeId) ?: return null
+        var item = planned
+        val resumption = resumptionResolver.resolve(item.libraryItemId, item.episodeId)
+            ?: run {
+                // The next episode is not on the phone and the server did not answer. On a
+                // road with no signal, a later episode that is downloaded beats silence.
+                if (!isSuggestion || finishedEpisodeId == null) return null
+                item = downloadedAfter(account, finishedItemId, finishedEpisodeId, planned) ?: return null
+                resumptionResolver.resolve(item.libraryItemId, item.episodeId) ?: return null
+            }
         val askFirst = isSuggestion && queuePrefs.current().askBeforeSuggestion
 
         // A suggestion that is only being cued goes back to the head of the queue, so
@@ -58,4 +70,13 @@ class DefaultContinuationResolver @Inject constructor(
 
         return Continuation(resumption = resumption, reason = reason, autoStart = !askFirst)
     }
+
+    private suspend fun downloadedAfter(
+        account: ActiveAccount,
+        podcastId: String,
+        finishedEpisodeId: String,
+        planned: QueueItem,
+    ): QueueItem? = queueRepository.episodesAfter(account, podcastId, finishedEpisodeId)
+        .firstOrNull { downloadRepository.completedRow(account, podcastId, it.id) != null }
+        ?.let { planned.copy(episodeId = it.id, title = it.title, durationSec = it.durationSec) }
 }

@@ -86,10 +86,17 @@ object PodcastOrder {
         candidates: List<EpisodeEntity>,
         afterPublishedAtMs: Long,
         oldestFirst: Boolean,
-    ): EpisodeEntity? = if (oldestFirst) {
-        candidates.filter { it.publishedAtMs > afterPublishedAtMs }.minByOrNull { it.publishedAtMs }
+    ): EpisodeEntity? = episodesAfter(candidates, afterPublishedAtMs, oldestFirst).firstOrNull()
+
+    /** Every episode still to come in the direction being travelled, the next one first. */
+    fun episodesAfter(
+        candidates: List<EpisodeEntity>,
+        afterPublishedAtMs: Long,
+        oldestFirst: Boolean,
+    ): List<EpisodeEntity> = if (oldestFirst) {
+        candidates.filter { it.publishedAtMs > afterPublishedAtMs }.sortedBy { it.publishedAtMs }
     } else {
-        candidates.filter { it.publishedAtMs < afterPublishedAtMs }.maxByOrNull { it.publishedAtMs }
+        candidates.filter { it.publishedAtMs < afterPublishedAtMs }.sortedByDescending { it.publishedAtMs }
     }
 
     /** What the notice says, which differs because one direction goes back through the archive. */
@@ -204,39 +211,36 @@ class QueueRepository @Inject constructor(
     /**
      * What to play now that something has finished, and whether it was asked for.
      *
-     * The queue always wins: an entry there is an instruction, and an instruction
-     * outranks a guess. Only when the queue is empty do the continuation rules run, and
-     * what they return is marked as a suggestion so the caller can honour "ask first".
+     * The queue wins over a guess, because an entry there is an instruction. Only when the
+     * queue is empty do the continuation rules run, and what they return is marked as a
+     * suggestion so the caller can honour "ask first".
+     *
+     * One thing outranks the queue: a podcast that was started from its own list in the car.
+     * That is a later instruction than the queue, and the queue is often one person's
+     * reading list while others in the car listen too. It waits, untouched, until the podcast has
+     * no unfinished episode left. See [QueuePrefs.podcastRun].
      */
     suspend fun next(account: ActiveAccount, finishedItemId: String, finishedEpisodeId: String?): NextUp? {
+        // A car starts a queued item and leaves it in the queue. Without this, the item that
+        // just ended is still the head, and it plays a second time.
+        queueDao.removeAndRenumber(
+            account.serverId,
+            account.userId,
+            finishedItemId,
+            episodeKeyOf(finishedEpisodeId),
+        )
+
+        if (finishedEpisodeId != null && queuePrefs.podcastRun() == finishedItemId) {
+            nextInPodcast(account, finishedItemId, finishedEpisodeId)?.let { return it }
+        }
+
         queueDao.takeHead(account.serverId, account.userId)?.let { head ->
             return NextUp.Queued(resolve(account, head.libraryItemId, head.episodeKey.toEpisodeIdOrNull(), false))
         }
 
-        val settings = queuePrefs.current()
-        if (finishedEpisodeId != null) {
-            if (!settings.continuePodcast) return null
-            val finished = episodeDao.byId(account.serverId, account.userId, finishedEpisodeId) ?: return null
-            // This podcast's own answer where it has one, the default otherwise.
-            val oldestFirst = queuePrefs.podcastOldestFirst(finishedItemId)
-            // Unbounded on purpose: the episode to play next can be anywhere in the
-            // backlog, and a window would quietly answer with the wrong one for anybody
-            // working through an archive. The list is one podcast's unfinished episodes,
-            // which the feed itself keeps to a size worth holding.
-            val candidates = episodeDao.latestUnfinished(
-                account.serverId,
-                account.userId,
-                finishedItemId,
-                Int.MAX_VALUE,
-            )
-            val next = PodcastOrder.nextEpisode(candidates, finished.publishedAtMs, oldestFirst) ?: return null
-            return NextUp.Suggested(
-                resolve(account, finishedItemId, next.id, true),
-                reason = PodcastOrder.reasonFor(oldestFirst),
-            )
-        }
+        if (finishedEpisodeId != null) return nextInPodcast(account, finishedItemId, finishedEpisodeId)
 
-        if (!settings.continueSeries) return null
+        if (!queuePrefs.current().continueSeries) return null
         // Every series this book is in, not just one of them. A book can end two series at
         // once — the second Breakwater book is also the first Riverton one — and the item's
         // own series columns can only name one, so asking them meant the other series
@@ -256,6 +260,29 @@ class QueueRepository @Inject constructor(
             )
         }
         return null
+    }
+
+    private suspend fun nextInPodcast(account: ActiveAccount, podcastId: String, finishedEpisodeId: String): NextUp? {
+        if (!queuePrefs.current().continuePodcast) return null
+        val next = episodesAfter(account, podcastId, finishedEpisodeId).firstOrNull() ?: return null
+        return NextUp.Suggested(
+            resolve(account, podcastId, next.id, true),
+            reason = PodcastOrder.reasonFor(queuePrefs.podcastOldestFirst(podcastId)),
+        )
+    }
+
+    /**
+     * The unfinished episodes that follow one episode, in the podcast's own order.
+     *
+     * Unbounded on purpose: the episode to play next can be anywhere in the backlog, and a
+     * window would quietly answer with the wrong one for anybody working through an archive.
+     * The list is one podcast's unfinished episodes, which the feed itself keeps to a size
+     * worth holding.
+     */
+    suspend fun episodesAfter(account: ActiveAccount, podcastId: String, episodeId: String): List<EpisodeEntity> {
+        val finished = episodeDao.byId(account.serverId, account.userId, episodeId) ?: return emptyList()
+        val candidates = episodeDao.latestUnfinished(account.serverId, account.userId, podcastId, Int.MAX_VALUE)
+        return PodcastOrder.episodesAfter(candidates, finished.publishedAtMs, queuePrefs.podcastOldestFirst(podcastId))
     }
 
     /**
